@@ -574,7 +574,7 @@ def pass_synthesize(
         "## 2. Side-by-Side Comparison Matrix\n"
         "(Markdown table with columns: Option | Expected Upside | Worst-Case Downside | Reversibility | Key Tripwire)\n"
         "## 3. Branching Decision Tree\n"
-        "(Explicit conditional branches using `IF <observable signal/condition> -> <action/branch>`)\n"
+        "(Use 4-5 concise bullet points—NOT a code block—each formatted as: - **IF** <observable signal> -> <action/branch>)\n"
         "## 4. Recommended Primary Path + Fallback Trigger\n"
         "## 5. Single Highest-Value Question to Answer First\n"
     )
@@ -696,7 +696,7 @@ def run_two_pass(
         "## 2. Side-by-Side Comparison Matrix\n"
         "(Markdown table: Option | Expected Upside | Worst-Case Downside | Reversibility | Key Tripwire)\n"
         "## 3. Branching Decision Tree\n"
-        "(Explicit rules using `IF <observable signal/condition> -> <action/branch>`)\n"
+        "(Use 4-5 concise bullet points—NOT a code block—each formatted as: - **IF** <observable signal> -> <action/branch>)\n"
         "## 4. Recommended Primary Path + Fallback Trigger\n"
         "## 5. Single Highest-Value Question to Answer First\n"
     )

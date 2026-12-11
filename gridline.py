@@ -227,7 +227,7 @@ def make_handler(state: GridlineState) -> type[BaseHTTPRequestHandler]:
                     api_key=state.api_key,
                     model=model,
                     max_tokens=2048,
-                    timeout=300.0,
+                    timeout=420.0,
                     no_think=no_think,
                 )
                 try:

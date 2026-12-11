@@ -657,6 +657,8 @@ body {
   border-radius: 7px;
   padding: 10px 12px;
   overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .msg-body pre code { background: none; padding: 0; }
@@ -700,11 +702,12 @@ body {
 }
 
 .branch-line {
+  list-style: none;
   border-left: 3px solid var(--amber);
   background: rgba(245, 158, 11, 0.08);
-  padding: 5px 9px;
+  padding: 6px 10px;
   border-radius: 0 6px 6px 0;
-  margin: 5px 0;
+  margin: 6px 0;
 }
 
 details.trace-box {

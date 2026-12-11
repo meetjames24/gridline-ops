@@ -8,7 +8,18 @@ Instead of letting a small local model (`4B`–`12B`) rush into a single shallow
 
 ---
 
-## Live Dispatch Workbench
+## How Decision Trees Are Generated (`INC // FIRE, EMS & POLICE`)
+
+When **Attach Map** is enabled, GRIDLINE serializes every plotted unit, station, checkpoint, hazard zone, and route (`A1`–`H6`) into the prompt and runs a structured multi-pass pipeline:
+
+1. **Map Sync & Framing (Pass 1):** Extracts the objective, hard constraints, unknowns, and distinct options—each stress-tested with a **safety & risk pre-mortem** ("assume this route failed—what broke and what is the early-warning checkpoint?").
+2. **Comparison Matrix & Branching Synthesis (Pass 2):** Streams a side-by-side comparison table and explicit **`IF <observable signal> -> <action>`** contingency cards, automatically turning unit callsigns (`MEDIC-07`, `PD-TRAFFIC-2`, `BRIDGE-NORTH`, `ST-JUDE-ER`) into clickable links that highlight that asset on the map.
+
+![GRIDLINE Fire, EMS & Police Decision Tree Generation](docs/ui-decision-tree.png)
+
+---
+
+## Live Dispatch Scenarios
 
 ### Maritime Search & Rescue (`INC // MARITIME RESCUE`)
 Every prompt can attach the live SVG map picture (plotted units, receiving stations, checkpoints, hazard zones, grid references `A1`–`H6`, routes, and any dispatcher-dropped waypoints). Unit callsigns returned in the model's analysis become clickable pills that highlight and inspect that unit on the map.
@@ -125,6 +136,7 @@ python3 decision_tree.py \
 │   └── app.js              # Interactive SVG map, callsign linking & live stream UI
 └── docs/
     ├── ui-command-center.png
+    ├── ui-decision-tree.png
     └── ui-home-care.png
 ```
 
