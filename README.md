@@ -1,18 +1,24 @@
-# GRIDLINE // Tactical Decision Engine
+# GRIDLINE // Field Dispatch & Incident Workbench
 
-**Offline, zero-dependency local LLM decision-tree workbench, adversarial pre-mortem engine, and interactive SVG operations map.**
+**Offline, zero-dependency local LLM decision-tree workbench, structured risk pre-mortem engine, and interactive dispatch map for maritime rescue, fire departments, EMS/ambulances, police, social workers, and home-care field teams.**
 
-Instead of letting a small local model (`4B`–`12B`) rush into a single shallow answer, **GRIDLINE** forces structured multi-pass reasoning—framing objectives, stress-testing each course of action with an adversarial pre-mortem, and compiling explicit `IF <signal> -> <action>` branching contingencies—while syncing a live tactical operations map directly into the model's context.
+Instead of letting a small local model (`4B`–`12B`) rush into a single shallow answer, **GRIDLINE** structures multi-pass decision support—framing constraints, running safety and risk pre-mortems, and compiling explicit `IF <signal> -> <action>` contingency branches—while syncing a live field dispatch map directly into the model's context.
 
-![GRIDLINE Command Center](docs/ui-command-center.png)
+> **Intended Use & Scope:** GRIDLINE is built strictly as a civilian, defensive **emergency response, public safety, and community field-care decision-support tool** (for Coast Guard / harbor search & rescue, municipal fire & EMS dispatch, police traffic & evacuation coordination, visiting nurses, and social-service outreach). It runs 100% locally offline so agencies or tabletop trainers can evaluate routing, weather windows, and resource trade-offs with zero cloud data leakage.
 
 ---
 
-## Live 2-Pass Decision Tree & Map Sync
+## Live Dispatch Workbench
 
-Every prompt can attach the live SVG map picture (plotted operatives, objectives, tripwires, threat zones, grid references `A1`–`H6`, routes, and any user-dropped waypoints). Unit callsigns returned in the model's analysis automatically become clickable pills that highlight and inspect that asset on the map.
+### Maritime Search & Rescue (`INC // MARITIME RESCUE`)
+Every prompt can attach the live SVG map picture (plotted units, receiving stations, checkpoints, hazard zones, grid references `A1`–`H6`, routes, and any dispatcher-dropped waypoints). Unit callsigns returned in the model's analysis become clickable pills that highlight and inspect that unit on the map.
 
-![GRIDLINE 2-Pass Decision Tree](docs/ui-decision-tree.png)
+![GRIDLINE Maritime Rescue Dispatch](docs/ui-command-center.png)
+
+### Home Health & Social Worker Outreach (`INC // HOME CARE & SOCIAL WORK`)
+Coordinate visiting nurses, social-worker wellness checks, and accessible shuttle vans during winter power outages or road closures.
+
+![GRIDLINE Home Care & Social Work Dispatch](docs/ui-home-care.png)
 
 ---
 
@@ -20,30 +26,30 @@ Every prompt can attach the live SVG map picture (plotted operatives, objectives
 
 ```mermaid
 flowchart LR
-    UI["Split-Screen Web UI<br/>(static/index.html, app.js)"] -->|"POST /api/chat + map_state"| Server["GRIDLINE HTTP Server<br/>(gridline.py)"]
-    Missions["Mission Presets & Map Serializer<br/>(missions.py)"] -->|"Grid A1-H6 Picture"| Server
+    UI["Split-Screen Dispatch UI<br/>(static/index.html, app.js)"] -->|"POST /api/chat + map_state"| Server["GRIDLINE HTTP Server<br/>(gridline.py)"]
+    Scenarios["Scenario Presets & Map Serializer<br/>(missions.py)"] -->|"Grid A1-H6 Picture"| Server
     Server -->|"Async Job + 250ms Poll"| Engine["Multi-Pass Decision Engine<br/>(decision_tree.py)"]
     Engine -->|"OpenAI /v1/chat/completions<br/>SSE Stream + reasoning_effort"| Backend["Local LLM Runtime<br/>Ollama / llama.cpp / MLX"]
-    Engine -->|"Export JSONL"| Dataset["LoRA Dataset<br/>(dataset/train.jsonl)"]
+    Engine -->|"Export JSONL"| Dataset["Training Trace Dataset<br/>(dataset/train.jsonl)"]
 ```
 
 ---
 
 ## Key Capabilities
 
-- **Interactive SVG Tactical Map (`static/app.js`):**
-  - Plotted **operatives** (pulsing beacons + heading vectors), **objectives**, **tripwires/checkpoints**, **hatched threat zones**, and **primary/fallback routes** across grid `A1`–`H6`.
-  - **Layer toggles** (`Routes`, `Threats`, `Grid`, `Labels`) and **Drop Marker** tools (`+ Operative`, `+ Tripwire`, `+ Threat`) that calculate grid coordinates on click and feed straight into the next LLM pass.
-  - **Entity Inspector & Asset Roster:** Click any unit on the map, in the roster, or inside an LLM reply to inspect its status and trigger a targeted assessment.
-- **4 Built-In Tabletop Mission Scenarios (`missions.py`):**
-  - `OP // HARBOR EXFIL` — Maritime extraction under RF jamming and closing squall front
-  - `OP // BLACKOUT RELAY` — Urban grid outage and cold-chain convoy reroute
-  - `OP // ALPINE RESCUE` — High-altitude search and VFR medevac ceiling window
-  - `OP // SHADOW AUDIT` — Blue-team campus & network incident containment exercise
+- **Interactive SVG Dispatch Map (`static/app.js`):**
+  - Plotted **field units** (pulsing beacons + heading vectors), **stations/shelters**, **checkpoints**, **hatched hazard zones** (fog banks, squalls, road closures, black ice, smoke plumes), and **primary/fallback routes** across grid `A1`–`H6`.
+  - **Layer toggles** (`Routes`, `Hazards`, `Grid`, `Labels`) and **Drop Marker** tools (`+ Unit`, `+ Checkpoint`, `+ Hazard`) that compute grid coordinates on click and feed straight into the next LLM pass.
+  - **Unit Inspector & Roster:** Click any unit on the map, in the roster, or inside an LLM reply to inspect its status and run a targeted safety assessment.
+- **4 Built-In Public Safety & Field Care Scenarios (`missions.py`):**
+  - `INC // MARITIME RESCUE` — Harbor patrol & Coast Guard SAR under fog and approaching squall lines
+  - `INC // FIRE, EMS & POLICE` — Joint ambulance, fire suppression, and police traffic detour around a bridge closure
+  - `INC // HOME CARE & SOCIAL WORK` — Home health nurses, social workers, and wheelchair shuttle routing during a storm outage
+  - `INC // WILDFIRE & EVACUATION` — Fire, police traffic control, and social-service assisted-living evacuation
 - **3 Reasoning Modes (`decision_tree.py`):**
-  - **Ops Chat:** Live token-streamed multi-turn tactical sounding board.
-  - **Fast 2-Pass Tree (`--two-pass`):** Framing + stress-test notes in Pass 1, streamed 5-section decision tree in Pass 2 (~2.5× faster than 3-Pass).
-  - **Deep 3-Pass Tree:** JSON enumeration (`1` call) → isolated adversarial pre-mortem per option (`N` calls) → comparison matrix & branching tree synthesis (`1` call).
+  - **Dispatch Chat:** Live token-streamed multi-turn decision sounding board.
+  - **Fast 2-Pass Tree (`--two-pass`):** Framing + safety/risk notes in Pass 1, streamed 5-section decision tree in Pass 2 (~2.5× faster than 3-Pass).
+  - **Deep 3-Pass Tree:** JSON enumeration (`1` call) → isolated risk pre-mortem per option (`N` calls) → comparison matrix & branching tree synthesis (`1` call).
 - **Local Apple Silicon Speed Tuning:**
   - `serve.sh` launches `llama.cpp` with Metal offload (`-ngl 99`), Flash Attention (`-fa on`), `q8_0` KV cache (`-ctk q8_0 -ctv q8_0`), and `--fit on`.
   - Disables Qwen 3 hidden reasoning overhead via `"reasoning_effort": "none"` when **Fast (`no_think`)** is checked.
@@ -90,7 +96,7 @@ python3 decision_tree.py \
   --model qwen3:8b \
   --two-pass \
   --out-dir ./runs \
-  "RF jamming covers Sector D3-E4. Push primary causeway or divert north?"
+  "Dense fog covers Sector D3-E4. Bring patient straight to PIER-MEDICAL or divert to COVE-SHELTER?"
 
 # Deep 3-Pass Tree + Export OpenAI messages JSONL for future mlx-lm LoRA fine-tuning
 python3 decision_tree.py \
@@ -98,7 +104,7 @@ python3 decision_tree.py \
   --model qwen3:8b \
   --options 3 \
   --export-jsonl ./dataset/train.jsonl \
-  "Evaluate primary vs. fallback extraction routes under a 90-minute weather window."
+  "Evaluate ambulance routing across BRIDGE-NORTH vs. helipad transfer under a 45-minute window."
 ```
 
 ---
@@ -109,17 +115,17 @@ python3 decision_tree.py \
 .
 ├── gridline.py             # Main stdlib web server, static host & async job API
 ├── decision_tree.py        # Multi-pass reasoning engine, SSE streaming & CLI
-├── missions.py             # 4 tabletop mission presets & live map serializer
+├── missions.py             # 4 public-safety & field-care presets + map serializer
 ├── decision_chat.py        # Backwards-compatible entrypoint -> gridline.main()
 ├── serve.sh                # Apple Silicon Metal launcher for llama.cpp
 ├── test_decision_tree.py   # Mock OpenAI + HTTP server unit/integration test suite
 ├── static/
-│   ├── index.html          # Split-screen command workbench layout
-│   ├── styles.css          # Dark tactical telemetry theme
+│   ├── index.html          # Split-screen dispatch workbench layout
+│   ├── styles.css          # Dark dispatch telemetry theme
 │   └── app.js              # Interactive SVG map, callsign linking & live stream UI
 └── docs/
     ├── ui-command-center.png
-    └── ui-decision-tree.png
+    └── ui-home-care.png
 ```
 
 ---

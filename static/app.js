@@ -10,7 +10,7 @@
   const clearBtn = document.getElementById("clearBtn");
 
   const missionSelect = document.getElementById("missionSelect");
-  const threatBadge = document.getElementById("threatBadge");
+  const priorityBadge = document.getElementById("priorityBadge");
   const windowBadge = document.getElementById("windowBadge");
   const sectorLabel = document.getElementById("sectorLabel");
   const cursorGrid = document.getElementById("cursorGrid");
@@ -20,7 +20,7 @@
   const opsMap = document.getElementById("opsMap");
   const layerTerrain = document.getElementById("layerTerrain");
   const layerGrid = document.getElementById("layerGrid");
-  const layerThreats = document.getElementById("layerThreats");
+  const layerHazards = document.getElementById("layerHazards");
   const layerRoutes = document.getElementById("layerRoutes");
   const layerMarkers = document.getElementById("layerMarkers");
   const layerSelection = document.getElementById("layerSelection");
@@ -59,14 +59,14 @@
   let missions = [];
   let activeMission = null;
   let customMarkers = [];
-  let customThreats = [];
+  let customHazards = [];
   let customSeq = 1;
   let selectedId = null;
   let dropMode = null;
 
   const layersVisible = {
     routes: true,
-    threats: true,
+    hazards: true,
     grid: true,
     labels: true,
   };
@@ -80,7 +80,7 @@
     const hh = String(now.getUTCHours()).padStart(2, "0");
     const mm = String(now.getUTCMinutes()).padStart(2, "0");
     const ss = String(now.getUTCSeconds()).padStart(2, "0");
-    zuluClock.textContent = `UTC ${hh}:${mm}:${ss}Z \u2022 LOCAL OFFLINE INFERENCE`;
+    zuluClock.textContent = `UTC ${hh}:${mm}:${ss}Z \u2022 OFFLINE PUBLIC SAFETY & FIELD CARE ENGINE`;
   }
   setInterval(updateClock, 1000);
   updateClock();
@@ -115,8 +115,8 @@
     for (const m of [...activeMission.markers, ...customMarkers]) {
       ids.add(m.callsign);
     }
-    for (const t of [...activeMission.threats, ...customThreats]) {
-      ids.add(t.label);
+    for (const h of [...activeMission.hazards, ...customHazards]) {
+      ids.add(h.label);
     }
     return [...ids].sort((a, b) => b.length - a.length);
   }
@@ -253,9 +253,9 @@
     return [...activeMission.markers, ...customMarkers];
   }
 
-  function getCombinedThreats() {
+  function getCombinedHazards() {
     if (!activeMission) return [];
-    return [...activeMission.threats, ...customThreats];
+    return [...activeMission.hazards, ...customHazards];
   }
 
   function renderGridLayer() {
@@ -322,32 +322,32 @@
     }
   }
 
-  function renderThreatsLayer() {
-    layerThreats.innerHTML = "";
-    layerThreats.style.display = layersVisible.threats ? "block" : "none";
-    if (!layersVisible.threats) return;
+  function renderHazardsLayer() {
+    layerHazards.innerHTML = "";
+    layerHazards.style.display = layersVisible.hazards ? "block" : "none";
+    if (!layersVisible.hazards) return;
 
-    for (const t of getCombinedThreats()) {
-      const g = svgEl("g", { class: "map-entity", "data-id": t.id });
+    for (const h of getCombinedHazards()) {
+      const g = svgEl("g", { class: "map-entity", "data-id": h.id });
       g.appendChild(svgEl("circle", {
-        cx: t.x, cy: t.y, r: t.r,
-        fill: "url(#threatHatch)", stroke: "#f43f5e", "stroke-width": 1.4, "stroke-dasharray": "5 4", opacity: 0.9,
+        cx: h.x, cy: h.y, r: h.r,
+        fill: "url(#hazardHatch)", stroke: "#f43f5e", "stroke-width": 1.4, "stroke-dasharray": "5 4", opacity: 0.9,
       }));
       g.appendChild(svgEl("circle", {
-        cx: t.x, cy: t.y, r: 4, fill: "#f43f5e",
+        cx: h.x, cy: h.y, r: 4, fill: "#f43f5e",
       }));
       if (layersVisible.labels) {
         g.appendChild(svgEl("text", {
-          x: t.x, y: t.y - t.r + 14,
+          x: h.x, y: h.y - h.r + 14,
           "text-anchor": "middle", fill: "#fda4af", "font-size": 9.5, "font-weight": 700,
           "font-family": "ui-monospace, monospace",
-        }, t.label));
+        }, h.label));
       }
       g.addEventListener("click", (e) => {
         e.stopPropagation();
-        selectEntity(t.id);
+        selectEntity(h.id);
       });
-      layerThreats.appendChild(g);
+      layerHazards.appendChild(g);
     }
   }
 
@@ -386,7 +386,7 @@
     const width = Math.max(46, text.length * 6.5 + 10);
     group.appendChild(svgEl("rect", {
       x: x - width / 2, y: labelY - 10, width, height: 14, rx: 3,
-      fill: "rgba(7, 10, 15, 0.86)", stroke: strokeColor, "stroke-width": 0.8,
+      fill: "rgba(7, 10, 15, 0.88)", stroke: strokeColor, "stroke-width": 0.8,
     }));
     group.appendChild(svgEl("text", {
       x, y: labelY, "text-anchor": "middle", fill: "#f8fafc",
@@ -401,7 +401,7 @@
       const x = m.x;
       const y = m.y;
 
-      if (m.kind === "operative") {
+      if (m.kind === "unit") {
         g.appendChild(svgEl("circle", {
           cx: x, cy: y, r: 12, fill: "none", stroke: "#38bdf8", "stroke-width": 1.2, class: "pulse-ring",
         }));
@@ -417,7 +417,7 @@
           fill: "#38bdf8", stroke: "#07111e", "stroke-width": 1.6,
         }));
         if (layersVisible.labels) drawLabelPill(g, x, y, m.callsign, "#38bdf8");
-      } else if (m.kind === "objective") {
+      } else if (m.kind === "station") {
         const hex = [0, 60, 120, 180, 240, 300]
           .map((deg) => {
             const rad = (deg * Math.PI) / 180;
@@ -468,10 +468,10 @@
 
   function findEntity(idOrCallsign) {
     const markers = getCombinedMarkers();
-    const threats = getCombinedThreats();
+    const hazards = getCombinedHazards();
     return (
       markers.find((m) => m.id === idOrCallsign || m.callsign === idOrCallsign) ||
-      threats.find((t) => t.id === idOrCallsign || t.label === idOrCallsign) ||
+      hazards.find((h) => h.id === idOrCallsign || h.label === idOrCallsign) ||
       null
     );
   }
@@ -479,9 +479,9 @@
   function renderInspector() {
     const entity = selectedId ? findEntity(selectedId) : null;
     if (!entity) {
-      inspCallsign.textContent = "SELECT AN ASSET";
+      inspCallsign.textContent = "SELECT A UNIT";
       inspGrid.textContent = "--";
-      inspSub.textContent = "Click any operative, objective, or threat zone on the map or roster.";
+      inspSub.textContent = "Click any field unit, station, or hazard zone on the map or roster.";
       inspDetail.textContent = "";
       inspActions.style.display = "none";
       return;
@@ -491,7 +491,7 @@
     const grid = coordsToGrid(entity.x, entity.y);
     inspCallsign.textContent = label;
     inspGrid.textContent = `GRID ${grid}`;
-    inspSub.textContent = entity.role ? `${entity.role} \u2022 ${entity.status || "ACTIVE"}` : "ACTIVE THREAT ZONE";
+    inspSub.textContent = entity.role ? `${entity.role} \u2022 ${entity.status || "ACTIVE"}` : "ACTIVE HAZARD ZONE";
     inspDetail.textContent = entity.detail || "";
     inspActions.style.display = "flex";
     inspRemoveBtn.style.display = entity.custom ? "inline-block" : "none";
@@ -500,8 +500,8 @@
   function renderRoster() {
     rosterList.innerHTML = "";
     const markers = getCombinedMarkers();
-    const threats = getCombinedThreats();
-    rosterCount.textContent = `${markers.length} ASSETS \u2022 ${threats.length} THREATS`;
+    const hazards = getCombinedHazards();
+    rosterCount.textContent = `${markers.length} UNITS/STATIONS \u2022 ${hazards.length} HAZARDS`;
 
     const allItems = [
       ...markers.map((m) => ({
@@ -511,12 +511,12 @@
         status: m.status || m.role,
         grid: coordsToGrid(m.x, m.y),
       })),
-      ...threats.map((t) => ({
-        id: t.id,
-        title: t.label,
-        kind: "threat",
-        status: "THREAT ZONE",
-        grid: coordsToGrid(t.x, t.y),
+      ...hazards.map((h) => ({
+        id: h.id,
+        title: h.label,
+        kind: "hazard",
+        status: "HAZARD ZONE",
+        grid: coordsToGrid(h.x, h.y),
       })),
     ];
 
@@ -539,7 +539,7 @@
   function renderMap() {
     renderTerrainLayer();
     renderGridLayer();
-    renderThreatsLayer();
+    renderHazardsLayer();
     renderRoutesLayer();
     renderMarkersLayer();
     renderSelectionLayer();
@@ -559,11 +559,11 @@
     activeMission = missions.find((m) => m.id === missionId) || missions[0];
     if (!activeMission) return;
     customMarkers = [];
-    customThreats = [];
+    customHazards = [];
     selectedId = activeMission.markers[0]?.id || null;
 
-    threatBadge.textContent = activeMission.threat_level;
-    threatBadge.className = "badge threat " + activeMission.threat_level.toLowerCase();
+    priorityBadge.textContent = activeMission.priority_level;
+    priorityBadge.className = "badge priority " + activeMission.priority_level.toLowerCase().replace(/\s+/g, "-");
     windowBadge.textContent = activeMission.window;
     sectorLabel.textContent = activeMission.sector;
     bannerTitle.textContent = `${activeMission.code} — ${activeMission.title}`;
@@ -578,7 +578,7 @@
       mission_id: activeMission.id,
       code: activeMission.code,
       sector: activeMission.sector,
-      threat_level: activeMission.threat_level,
+      priority_level: activeMission.priority_level,
       window: activeMission.window,
       selected_id: selectedId,
       routes: activeMission.routes,
@@ -586,9 +586,9 @@
         ...m,
         grid: coordsToGrid(m.x, m.y),
       })),
-      threats: getCombinedThreats().map((t) => ({
-        ...t,
-        grid: coordsToGrid(t.x, t.y),
+      hazards: getCombinedHazards().map((h) => ({
+        ...h,
+        grid: coordsToGrid(h.x, h.y),
       })),
     };
   }
@@ -612,8 +612,8 @@
       btn.classList.toggle("armed", btn.dataset.drop === dropMode);
     }
     dropHint.textContent = dropMode
-      ? `ARMED: Click map to drop custom ${dropMode.toUpperCase()} marker`
-      : "Click unit to inspect \u2022 Drop tools place live waypoints";
+      ? `ARMED: Click map to place custom ${dropMode.toUpperCase()} marker`
+      : "Click unit to inspect \u2022 Drop tools place field waypoints";
   }
 
   for (const btn of document.querySelectorAll(".drop-btn")) {
@@ -631,7 +631,7 @@
 
   resetMapBtn.addEventListener("click", () => {
     customMarkers = [];
-    customThreats = [];
+    customHazards = [];
     setDropMode(null);
     if (activeMission) selectedId = activeMission.markers[0]?.id || null;
     renderMap();
@@ -655,31 +655,31 @@
     const grid = coordsToGrid(x, y);
     const num = customSeq++;
 
-    if (dropMode === "threat") {
-      const id = `THREAT-X${num}`;
-      customThreats.push({
+    if (dropMode === "hazard") {
+      const id = `HAZ-X${num}`;
+      customHazards.push({
         id,
         label: `HAZARD-X${num}`,
         x,
         y,
         r: 48,
         custom: true,
-        detail: `Operator-flagged hazard zone dropped at Grid ${grid}.`,
+        detail: `Dispatcher-marked hazard zone placed at Grid ${grid}.`,
       });
       selectedId = id;
     } else {
-      const prefix = dropMode === "operative" ? "OP" : "TW";
+      const prefix = dropMode === "unit" ? "UNIT" : "CHK";
       const callsign = `${prefix}-X${num}`;
       customMarkers.push({
         id: callsign,
         kind: dropMode,
         callsign,
-        role: dropMode === "operative" ? "Operator-Deployed Asset" : "Operator-Placed Tripwire",
-        status: `DEPLOYED @ ${grid}`,
+        role: dropMode === "unit" ? "Dispatcher-Assigned Field Unit" : "Dispatcher-Placed Checkpoint",
+        status: `STAGED @ ${grid}`,
         x,
         y,
         custom: true,
-        detail: `Custom ${dropMode} placed on tactical map at Grid ${grid}.`,
+        detail: `Custom ${dropMode} placed on dispatch map at Grid ${grid}.`,
       });
       selectedId = callsign;
     }
@@ -690,7 +690,7 @@
   inspRemoveBtn.addEventListener("click", () => {
     if (!selectedId) return;
     customMarkers = customMarkers.filter((m) => m.id !== selectedId);
-    customThreats = customThreats.filter((t) => t.id !== selectedId);
+    customHazards = customHazards.filter((h) => h.id !== selectedId);
     selectedId = activeMission?.markers[0]?.id || null;
     renderMap();
   });
@@ -700,7 +700,7 @@
     if (!entity) return;
     const label = entity.callsign || entity.label;
     const grid = coordsToGrid(entity.x, entity.y);
-    promptInput.value = `Assess ${label} at Grid ${grid}: what are its immediate vulnerabilities, optimal next move, and abort tripwire?`;
+    promptInput.value = `Assess ${label} at Grid ${grid}: what are its immediate safety constraints, recommended next route, and backup trigger?`;
     promptInput.focus();
   });
 
@@ -711,7 +711,7 @@
 
     const roleBar = document.createElement("div");
     roleBar.className = "msg-role";
-    roleBar.textContent = role === "user" ? "OPERATOR TASKING" : (meta.badge || "GRIDLINE ENGINE");
+    roleBar.textContent = role === "user" ? "DISPATCH QUERY" : (meta.badge || "GRIDLINE ENGINE");
     card.appendChild(roleBar);
 
     const body = document.createElement("div");
@@ -755,7 +755,7 @@
       }
     }
     if (Array.isArray(data.premortems) && data.premortems.length > 0) {
-      parts.push("<h4>Pass 2 — Adversarial Pre-Mortems</h4>");
+      parts.push("<h4>Pass 2 — Structured Risk Pre-Mortems</h4>");
       for (const pm of data.premortems) {
         parts.push(`<h3>${escapeHtml(pm.option_id)}: ${escapeHtml(pm.option_name)}</h3>`);
         parts.push(renderMarkdown(pm.analysis_markdown || ""));
@@ -779,12 +779,12 @@
 
     if (overrideText === null) promptInput.value = "";
 
-    const mapTag = mapState ? `\n\n*Map Synced:* ${mapState.code} (${mapState.markers.length} assets, ${mapState.threats.length} threats)` : "";
+    const mapTag = mapState ? `\n\n*Map Synced:* ${mapState.code} (${mapState.markers.length} units/stations, ${mapState.hazards.length} hazards)` : "";
     const userHtml = renderMarkdown((context ? `${text}\n\n*Constraints:* ${context}` : text) + mapTag);
     appendMessage("user", userHtml);
 
-    const modeBadge = mode === "three_pass" ? "3-Pass Tree" : (mode === "two_pass" ? "2-Pass Tree" : "Ops Chat");
-    const initialMsg = mode === "chat" ? "Streaming tactical assessment..." : `Executing ${modeBadge}...`;
+    const modeBadge = mode === "three_pass" ? "3-Pass Tree" : (mode === "two_pass" ? "2-Pass Tree" : "Dispatch Chat");
+    const initialMsg = mode === "chat" ? "Streaming dispatch assessment..." : `Executing ${modeBadge}...`;
     busy = true;
     sendBtn.disabled = true;
 

@@ -73,7 +73,7 @@ def make_handler(state: MockLLMState):
                     "}\n"
                     "```"
                 )
-            elif "adversarial pre-mortem" in system_msg:
+            elif "structured pre-mortem" in system_msg:
                 content = (
                     "### 1st & 2nd-Order Outcomes\n"
                     "- **Best Case:** Clean signal within 24h.\n"
@@ -323,24 +323,24 @@ class DecisionTreeTests(unittest.TestCase):
         self.assertEqual(len(missions.MISSIONS), 4)
         for m in missions.MISSIONS:
             self.assertTrue(m["markers"], msg=f"{m['id']} missing markers")
-            self.assertTrue(m["threats"], msg=f"{m['id']} missing threats")
+            self.assertTrue(m["hazards"], msg=f"{m['id']} missing hazards")
             self.assertTrue(m["routes"], msg=f"{m['id']} missing routes")
 
-        harbor = missions.get_mission("harbor_exfil")
-        assert harbor is not None
+        sar = missions.get_mission("maritime_sar")
+        assert sar is not None
         picture = missions.format_map_picture(
             {
-                "mission_id": "harbor_exfil",
-                "markers": [*harbor["markers"], {"id": "OP-X1", "callsign": "OP-X1", "kind": "operative", "x": 360, "y": 230, "custom": True}],
-                "threats": harbor["threats"],
-                "routes": harbor["routes"],
-                "selected_id": "ALPHA-1",
+                "mission_id": "maritime_sar",
+                "markers": [*sar["markers"], {"id": "UNIT-X1", "callsign": "UNIT-X1", "kind": "unit", "x": 360, "y": 230, "custom": True}],
+                "hazards": sar["hazards"],
+                "routes": sar["routes"],
+                "selected_id": "RESCUE-1",
             }
         )
-        self.assertIn("ALPHA-1", picture)
-        self.assertIn("OP-X1", picture)
+        self.assertIn("RESCUE-1", picture)
+        self.assertIn("UNIT-X1", picture)
         self.assertIn("[USER-PLACED]", picture)
-        self.assertIn("JAMMING ZONE", picture)
+        self.assertIn("FOG BANK", picture)
 
     def test_gridline_http_endpoints_and_map_context(self) -> None:
         ui_state = gridline.GridlineState(base_url=self.base_url, default_model="mock-qwen3", api_key="local")
@@ -363,20 +363,20 @@ class DecisionTreeTests(unittest.TestCase):
                 m_payload = json.loads(r.read().decode("utf-8"))
                 self.assertEqual(len(m_payload["missions"]), 4)
 
-            harbor = missions.get_mission("harbor_exfil")
-            assert harbor is not None
+            sar = missions.get_mission("maritime_sar")
+            assert sar is not None
             post_data = json.dumps(
                 {
                     "mode": "two_pass",
-                    "message": "Evaluate extraction options.",
+                    "message": "Evaluate harbor rescue options.",
                     "options": 2,
                     "no_think": True,
                     "map_state": {
-                        "mission_id": "harbor_exfil",
-                        "markers": harbor["markers"],
-                        "threats": harbor["threats"],
-                        "routes": harbor["routes"],
-                        "selected_id": "ALPHA-1",
+                        "mission_id": "maritime_sar",
+                        "markers": sar["markers"],
+                        "hazards": sar["hazards"],
+                        "routes": sar["routes"],
+                        "selected_id": "RESCUE-1",
                     },
                 }
             ).encode("utf-8")
@@ -402,10 +402,10 @@ class DecisionTreeTests(unittest.TestCase):
             self.assertTrue(job["done"])
             self.assertIsNone(job["error"])
             self.assertEqual(job["result"]["mode"], "two_pass")
-            # Confirm the live tactical map picture reached the LLM prompt.
+            # Confirm the live dispatch map picture reached the LLM prompt.
             sent_prompt = self.state.requests[0]["messages"][-1]["content"]
-            self.assertIn("ALPHA-1", sent_prompt)
-            self.assertIn("LZ-HARBOR", sent_prompt)
+            self.assertIn("RESCUE-1", sent_prompt)
+            self.assertIn("PIER-MEDICAL", sent_prompt)
         finally:
             ui_server.shutdown()
             ui_server.server_close()

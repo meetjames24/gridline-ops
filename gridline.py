@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GRIDLINE — Local Tactical Decision Engine & Operations Map Web Workbench."""
+"""GRIDLINE — Offline Emergency Dispatch, Public Safety & Field Care Decision Workbench."""
 
 from __future__ import annotations
 
@@ -34,12 +34,13 @@ CONTENT_TYPES = {
 }
 
 SYSTEM_DECISION_CHAT = (
-    "You are GRIDLINE, a disciplined tactical decision analyst and red-team sounding board. "
-    "Ground your assessment in the supplied live tactical map picture (callsigns, grid refs, "
-    "routes, and threat zones) whenever provided. Surface hidden constraints and unknowns, "
-    "compare distinct courses of action with 1st- and 2nd-order consequences, call out failure "
-    "modes, and express contingencies as explicit `IF <observable signal> -> <action>` branches. "
-    "Stay crisp, direct, and concrete."
+    "You are GRIDLINE, an offline decision-support analyst for emergency dispatch, "
+    "public safety, and field care teams (maritime rescue, fire departments, EMS/ambulances, "
+    "police, social workers, and home-care workers). Ground your assessment in the supplied "
+    "live dispatch map picture (unit callsigns, grid refs, routes, and hazard zones) whenever "
+    "provided. Surface constraints and unknowns, compare distinct courses of action with 1st- "
+    "and 2nd-order safety outcomes, call out failure modes, and express contingencies as "
+    "explicit `IF <observable signal> -> <action>` branches. Stay crisp, practical, and safety-focused."
 )
 
 
@@ -198,7 +199,7 @@ def make_handler(state: GridlineState) -> type[BaseHTTPRequestHandler]:
             elif mode == "two_pass":
                 initial_status = f"[1/2] Framing and stress-testing {options} options..."
             else:
-                initial_status = f"Streaming tactical reply ({model})..."
+                initial_status = f"Streaming dispatch assessment ({model})..."
 
             with state.lock:
                 state.jobs[job_id] = {
@@ -318,7 +319,9 @@ def make_handler(state: GridlineState) -> type[BaseHTTPRequestHandler]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="GRIDLINE — Local Tactical Decision Engine Web UI.")
+    parser = argparse.ArgumentParser(
+        description="GRIDLINE — Offline Emergency Dispatch & Field Care Decision Web UI."
+    )
     parser.add_argument("--base-url", default=DEFAULT_OLLAMA_URL, help=f"OpenAI-compatible /v1 URL (default: {DEFAULT_OLLAMA_URL}).")
     parser.add_argument("--model", default=DEFAULT_CHAT_MODEL, help=f"Default model (default: {DEFAULT_CHAT_MODEL}).")
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1).")

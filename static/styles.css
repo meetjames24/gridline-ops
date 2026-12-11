@@ -215,20 +215,20 @@ body {
   border: 1px solid var(--border);
 }
 
-.badge.threat {
+.badge.priority {
   background: var(--crimson-dim);
   color: #fda4af;
   border-color: rgba(244, 63, 94, 0.45);
 }
-.badge.threat.elevated {
+.badge.priority.high {
   background: var(--amber-dim);
   color: #fcd34d;
   border-color: rgba(245, 158, 11, 0.45);
 }
-.badge.threat.high {
-  background: rgba(249, 115, 22, 0.16);
-  color: #fdba74;
-  border-color: rgba(249, 115, 22, 0.45);
+.badge.priority.critical {
+  background: var(--crimson-dim);
+  color: #fda4af;
+  border-color: rgba(244, 63, 94, 0.45);
 }
 
 .badge.window {
@@ -479,10 +479,10 @@ body {
   border-radius: 2px;
   flex-shrink: 0;
 }
-.kind-dot.operative { background: var(--cyan); }
-.kind-dot.objective { background: var(--emerald); }
-.kind-dot.tripwire { background: var(--amber); }
-.kind-dot.threat { background: var(--crimson); }
+.kind-dot.unit { background: var(--cyan); }
+.kind-dot.station { background: var(--emerald); }
+.kind-dot.checkpoint { background: var(--amber); }
+.kind-dot.hazard { background: var(--crimson); }
 
 .roster-callsign {
   font-family: var(--mono);

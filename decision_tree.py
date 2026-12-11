@@ -28,9 +28,9 @@ SYSTEM_ENUMERATE = (
 )
 
 SYSTEM_PREMORTEM = (
-    "You are a skeptical red-team analyst running an adversarial pre-mortem. "
-    "For a proposed option, examine 1st- and 2nd-order consequences, assume the plan "
-    "has failed and explain why, identify concrete early-warning tripwires, and rate "
+    "You are a thorough risk and safety analyst running a structured pre-mortem. "
+    "For a proposed option, examine 1st- and 2nd-order safety consequences, assume the plan "
+    "ran into trouble and explain why, identify concrete early-warning checkpoints, and rate "
     "reversibility and cost honestly."
 )
 
@@ -83,7 +83,7 @@ class EnumerationResult:
 
 @dataclass
 class PremortemResult:
-    """Adversarial pre-mortem output from Pass 2 for a single option."""
+    """Structured risk pre-mortem output from Pass 2 for a single option."""
 
     option_id: str
     option_name: str
@@ -509,7 +509,7 @@ def pass_premortem(
     enum_res: EnumerationResult,
     option: Option,
 ) -> tuple[PremortemResult, CallStats]:
-    """Pass 2: Run an adversarial pre-mortem and 1st/2nd-order outcome trace for one option."""
+    """Pass 2: Run a structured risk pre-mortem and 1st/2nd-order outcome trace for one option."""
     constraints_txt = "\n".join(f"- {c}" for c in enum_res.constraints) or "- None specified"
     unknowns_txt = "\n".join(f"- {u}" for u in enum_res.unknowns) or "- None specified"
 

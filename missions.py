@@ -1,4 +1,4 @@
-"""Fictional tabletop mission-operations presets and tactical map state formatter for GRIDLINE."""
+"""Public safety, emergency dispatch, and field-care scenario presets and map formatter for GRIDLINE."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ GRID_ROWS = 6
 
 
 def coords_to_grid(x: float, y: float) -> str:
-    """Convert SVG map coordinates (0..720, 0..460) into tactical grid ref A1-H6."""
+    """Convert SVG map coordinates (0..720, 0..460) into dispatch grid ref A1-H6."""
     col_idx = max(0, min(len(GRID_COLS) - 1, int(x / (MAP_WIDTH / len(GRID_COLS)))))
     row_idx = max(0, min(GRID_ROWS - 1, int(y / (MAP_HEIGHT / GRID_ROWS))))
     return f"{GRID_COLS[col_idx]}{row_idx + 1}"
@@ -19,163 +19,163 @@ def coords_to_grid(x: float, y: float) -> str:
 
 MISSIONS: list[dict[str, Any]] = [
     {
-        "id": "harbor_exfil",
-        "code": "OP // HARBOR EXFIL",
-        "title": "Maritime Extraction Under Comms Degradation",
-        "threat_level": "CRITICAL",
+        "id": "maritime_sar",
+        "code": "INC // MARITIME RESCUE",
+        "title": "Harbor Patrol & Coast Guard Search & Rescue",
+        "priority_level": "PRIORITY 1",
         "window": "T-02:15:00",
-        "sector": "SECTOR 04 // NORTH BREAKWATER",
+        "sector": "HARBOR SECTOR 04 // NORTH BREAKWATER",
         "brief": (
-            "Two ground elements (ALPHA-1, BRAVO-2) must reach extraction prior to storm landfall. "
-            "RF jamming covers the causeway approach, while coastal squalls are closing on LZ-HARBOR."
+            "A disabled fishing vessel reported two crew needing medical evaluation before storm landfall. "
+            "Dense fog degrades visibility along the outer channel while a squall line approaches PIER-MEDICAL."
         ),
         "default_prompt": (
-            "RF jamming just spiked across Sector D3-E4 along the causeway while a squall line is "
-            "closing on LZ-HARBOR from the southeast. Should ALPHA-1 and BRAVO-2 push the primary "
-            "causeway to LZ-HARBOR, divert north via CP-BRIDGE to SAFEHOUSE-N, or split movement? "
-            "Map out failure modes and explicit abort/pivot tripwires."
+            "Dense fog covers Sector D3-E4 along the outer channel while a squall line is advancing toward "
+            "PIER-MEDICAL from the southeast. Should RESCUE-1 and CG-BOAT-4 bring the patients straight to "
+            "PIER-MEDICAL, divert north past BUOY-NORTH to COVE-SHELTER with SHORE-EMS meeting them "
+            "overland, or stabilize aboard until the squall passes? Map out failure modes and abort gates."
         ),
         "default_context": (
-            "Window closes in 2h 15m; VHF degraded inside jamming zone; RIB-04 has 40m fuel reserve "
-            "on station; zero air cover available."
+            "Maritime SAR dispatch; daylight window 2h 15m; VHF Channel 16 intermittently shadowed by headland; "
+            "CG-BOAT-4 has 45m fuel reserve; SHORE-EMS ambulance staged and ready."
         ),
         "terrain": [
             {
                 "kind": "water",
                 "d": "M 0,295 C 140,280 250,315 390,305 C 520,295 620,335 720,320 L 720,460 L 0,460 Z",
-                "label": "OUTER BAY",
-                "lx": 560,
-                "ly": 430,
+                "label": "OUTER HARBOR",
+                "lx": 530,
+                "ly": 438,
             },
             {
                 "kind": "ridge",
                 "d": "M 40,120 Q 170,65 310,115 T 640,85",
-                "label": "NORTH RIDGE",
+                "label": "COASTAL ROAD",
                 "lx": 185,
                 "ly": 82,
             },
             {
                 "kind": "road",
-                "d": "M 95,215 L 285,205 L 430,270 L 585,305",
+                "d": "M 95,215 L 285,205 L 430,270 L 520,300",
             },
         ],
         "routes": [
             {
                 "id": "RTE-PRIMARY",
-                "name": "Causeway Direct",
+                "name": "Channel Direct to Pier",
                 "kind": "primary",
-                "points": [[125, 225], [270, 210], [395, 260], [565, 315]],
+                "points": [[125, 225], [270, 210], [395, 260], [500, 305]],
             },
             {
                 "id": "RTE-FALLBACK",
-                "name": "North Ridge Overpass",
+                "name": "North Buoy Shelter Route",
                 "kind": "fallback",
-                "points": [[125, 225], [220, 145], [385, 130], [555, 120]],
+                "points": [[125, 225], [220, 145], [385, 130], [555, 115]],
             },
         ],
-        "threats": [
+        "hazards": [
             {
-                "id": "THREAT-JAM",
-                "label": "JAMMING ZONE",
-                "x": 365,
+                "id": "HAZ-FOG",
+                "label": "FOG BANK",
+                "x": 355,
                 "y": 245,
-                "r": 74,
-                "detail": "Broadband RF interference degrades VHF/UHF handheld links within ~1.4 km.",
+                "r": 70,
+                "detail": "Visibility under 150m; requires radar-assisted slow speed and VHF check-ins.",
             },
             {
-                "id": "THREAT-SQUALL",
-                "label": "SQUALL FRONT",
-                "x": 605,
-                "y": 350,
-                "r": 62,
-                "detail": "28-kt crosswinds and 2.5m swell advancing NW; closes small-craft surf window in ~55m.",
+                "id": "HAZ-SQUALL",
+                "label": "SQUALL LINE",
+                "x": 615,
+                "y": 365,
+                "r": 56,
+                "detail": "28-kt gusts and 2.5m swell advancing NW; pier docking becomes unsafe in ~50m.",
             },
         ],
         "markers": [
             {
-                "id": "ALPHA-1",
-                "kind": "operative",
-                "callsign": "ALPHA-1",
-                "role": "Lead Recon Element",
-                "status": "MOVING // EN ROUTE",
+                "id": "RESCUE-1",
+                "kind": "unit",
+                "callsign": "RESCUE-1",
+                "role": "Harbor Patrol Rescue Boat",
+                "status": "EN ROUTE // TOWING",
                 "x": 125,
                 "y": 225,
                 "heading": 78,
-                "detail": "4-person foot element with encrypted SAT burst beacon; 1.8 km west of causeway.",
+                "detail": "6m rigid-hull rescue craft with paramedic aboard and marine radar.",
             },
             {
-                "id": "BRAVO-2",
-                "kind": "operative",
-                "callsign": "BRAVO-2",
-                "role": "Overwatch & Comms Relay",
-                "status": "HOLDING // RIDGE",
+                "id": "CG-BOAT-4",
+                "kind": "unit",
+                "callsign": "CG-BOAT-4",
+                "role": "Coast Guard Response Vessel",
+                "status": "ON STATION // ESCORT",
                 "x": 235,
                 "y": 150,
                 "heading": 115,
-                "detail": "Elevated LOS position covering both the causeway and CP-BRIDGE approach.",
+                "detail": "45-foot motor lifeboat monitoring north channel weather and providing radar relay.",
             },
             {
-                "id": "RIB-04",
-                "kind": "operative",
-                "callsign": "RIB-04",
-                "role": "Extraction Craft",
-                "status": "ON STATION // IDLE",
-                "x": 545,
-                "y": 365,
-                "heading": 20,
-                "detail": "Rigid-hull inflatable holding outside surf line; 40m loiter fuel before divert.",
+                "id": "SHORE-EMS",
+                "kind": "unit",
+                "callsign": "SHORE-EMS",
+                "role": "Coastal Ambulance Unit",
+                "status": "STAGED // STANDBY",
+                "x": 465,
+                "y": 370,
+                "heading": 15,
+                "detail": "ALS ambulance ready to meet patient at either PIER-MEDICAL or drive 12m to COVE-SHELTER.",
             },
             {
-                "id": "LZ-HARBOR",
-                "kind": "objective",
-                "callsign": "LZ-HARBOR",
-                "role": "Primary Maritime Extraction",
-                "status": "CONTESTED // WEATHER",
-                "x": 565,
-                "y": 315,
-                "detail": "East jetty pickup point; exposed to advancing squall swell after T+55m.",
+                "id": "PIER-MEDICAL",
+                "kind": "station",
+                "callsign": "PIER-MEDICAL",
+                "role": "Primary Harbor EMS Dock",
+                "status": "OPEN // SWELL RISING",
+                "x": 500,
+                "y": 305,
+                "detail": "Ambulance-accessible floating dock; exposed to SE squall swell after T+50m.",
             },
             {
-                "id": "SAFEHOUSE-N",
-                "kind": "objective",
-                "callsign": "SAFEHOUSE-N",
-                "role": "Fallback Shelter Node",
-                "status": "SECURE // STANDBY",
+                "id": "COVE-SHELTER",
+                "kind": "station",
+                "callsign": "COVE-SHELTER",
+                "role": "Protected Leeward Boat Ramp",
+                "status": "CALM // READY",
                 "x": 555,
-                "y": 120,
-                "detail": "Hardened inland cache with backup power and landline burst terminal; 24h sustainment.",
+                "y": 115,
+                "detail": "Sheltered municipal ramp with heated warming bay and paved ambulance turnout.",
             },
             {
-                "id": "CP-BRIDGE",
-                "kind": "tripwire",
-                "callsign": "CP-BRIDGE",
-                "role": "Chokepoint & Pivot Gate",
-                "status": "MONITORED",
+                "id": "BUOY-NORTH",
+                "kind": "checkpoint",
+                "callsign": "BUOY-NORTH",
+                "role": "Channel Weather Decision Gate",
+                "status": "ACTIVE",
                 "x": 385,
                 "y": 130,
-                "detail": "Northern overpass junction; decision gate for aborting maritime pickup vs. inland hold.",
+                "detail": "Sea-state check point; if gusts exceed 25 kt here, divert to COVE-SHELTER.",
             },
         ],
     },
     {
-        "id": "blackout_relay",
-        "code": "OP // BLACKOUT RELAY",
-        "title": "Urban Grid Outage & Convoy Reroute",
-        "threat_level": "ELEVATED",
+        "id": "ems_fire_dispatch",
+        "code": "INC // FIRE, EMS & POLICE",
+        "title": "Multi-Unit Fire, Ambulance & Police Corridor",
+        "priority_level": "HIGH",
         "window": "T-03:00:00",
-        "sector": "SECTOR 09 // METRO CORRIDOR",
+        "sector": "METRO DISTRICT 09 // RIVER CORRIDOR",
         "brief": (
-            "Substation failure knocked out traffic control across central districts. CONVOY-7 carries "
-            "critical medical cold-chain supplies to HOSP-CENTRAL while the main span is blocked."
+            "A transformer fire closed the South Bridge while MEDIC-07 needs rapid transport to ST-JUDE-ER "
+            "and ENGINE-14 plus PD-TRAFFIC-2 manage detours around the smoke plume."
         ),
         "default_prompt": (
-            "BRIDGE-SOUTH collapsed into gridlock and HOSP-CENTRAL backup generators have 2h 40m of fuel "
-            "remaining. Should CONVOY-7 stage at DEPOT-WEST, push via BRIDGE-NORTH under SCOUT-1 escort, "
-            "or split cargo into agile courier vans via RELAY-3?"
+            "South Bridge is closed by utility crews and traffic is backing up around SMOKE PLUME in "
+            "Grid F4. Should MEDIC-07 route north across BRIDGE-NORTH under PD-TRAFFIC-2 escort, stage at "
+            "STAGING-WEST for a hospital-based helicopter transfer, or hold until ENGINE-14 clears the lane?"
         ),
         "default_context": (
-            "Cold-chain battery hold is 3 hours; heavy trucks cannot cross narrow residential alleys; "
-            "cellular towers in Sector E3-F4 are on 20% battery."
+            "Fire, EMS, and police joint dispatch; patient stable but requires ER care within 45 minutes; "
+            "ladder trucks require wide-turn arterial roads."
         ),
         "terrain": [
             {
@@ -193,126 +193,126 @@ MISSIONS: list[dict[str, Any]] = [
         "routes": [
             {
                 "id": "RTE-PRIMARY",
-                "name": "North Span Express",
+                "name": "North Bridge EMS Priority",
                 "kind": "primary",
                 "points": [[135, 325], [210, 105], [385, 105], [575, 165]],
             },
             {
                 "id": "RTE-FALLBACK",
-                "name": "West Staging Loop",
+                "name": "West Staging Bypass",
                 "kind": "fallback",
                 "points": [[135, 325], [150, 145], [275, 195], [385, 105]],
             },
         ],
-        "threats": [
+        "hazards": [
             {
-                "id": "THREAT-BRIDGE",
-                "label": "BRIDGE-OUT",
+                "id": "HAZ-BRIDGE",
+                "label": "BRIDGE-CLOSED",
                 "x": 385,
                 "y": 325,
-                "r": 58,
-                "detail": "Southern span closed due to stalled tanker and downed power lines.",
+                "r": 54,
+                "detail": "Downed utility lines and stalled commercial truck blocking all eastbound lanes.",
             },
             {
-                "id": "THREAT-GRIDLOCK",
-                "label": "GRIDLOCK SECTOR",
+                "id": "HAZ-SMOKE",
+                "label": "SMOKE PLUME",
                 "x": 495,
-                "y": 275,
-                "r": 66,
-                "detail": "Unpowered intersections causing 45m+ standstill near downtown ring.",
+                "y": 270,
+                "r": 60,
+                "detail": "Heavy electrical smoke drifting NE; requires SCBA gear and traffic detour.",
             },
         ],
         "markers": [
             {
-                "id": "CONVOY-7",
-                "kind": "operative",
-                "callsign": "CONVOY-7",
-                "role": "Cold-Chain Supply Trucks (x2)",
-                "status": "STAGED // WEST",
+                "id": "MEDIC-07",
+                "kind": "unit",
+                "callsign": "MEDIC-07",
+                "role": "ALS Ambulance Unit",
+                "status": "TRANSPORTING",
                 "x": 135,
                 "y": 325,
                 "heading": 45,
-                "detail": "Two refrigerated box trucks; 3.0h battery life remaining on medical units.",
+                "detail": "Paramedic crew with monitored cardiac patient; 40m transport window.",
             },
             {
-                "id": "SCOUT-1",
-                "kind": "operative",
-                "callsign": "SCOUT-1",
-                "role": "Forward Route Recon",
-                "status": "RECON // NORTH SPAN",
-                "x": 330,
+                "id": "PD-TRAFFIC-2",
+                "kind": "unit",
+                "callsign": "PD-TRAFFIC-2",
+                "role": "Police Traffic Control Cruiser",
+                "status": "CLEARING // NORTH SPAN",
+                "x": 325,
                 "y": 115,
                 "heading": 90,
-                "detail": "Moto-recon unit verifying lane clearance on BRIDGE-NORTH.",
+                "detail": "Holding civilian traffic at BRIDGE-NORTH to open emergency lane.",
             },
             {
-                "id": "RELAY-3",
-                "kind": "operative",
-                "callsign": "RELAY-3",
-                "role": "Mobile Mesh & Courier Van",
-                "status": "ACTIVE // MIDTOWN",
+                "id": "ENGINE-14",
+                "kind": "unit",
+                "callsign": "ENGINE-14",
+                "role": "Fire Suppression & Hazmat",
+                "status": "ON SCENE // CONTAINING",
                 "x": 245,
                 "y": 215,
                 "heading": 65,
-                "detail": "High-roof sprinter with LoRa/LTE relay and capacity for 40% priority payload split.",
+                "detail": "Managing transformer perimeter and monitoring air quality near SMOKE PLUME.",
             },
             {
-                "id": "HOSP-CENTRAL",
-                "kind": "objective",
-                "callsign": "HOSP-CENTRAL",
-                "role": "Priority Delivery Target",
-                "status": "FUEL CRITICAL (2h40m)",
+                "id": "ST-JUDE-ER",
+                "kind": "station",
+                "callsign": "ST-JUDE-ER",
+                "role": "Receiving Trauma Hospital",
+                "status": "READY // BAY 2",
                 "x": 575,
                 "y": 165,
-                "detail": "Main trauma center awaiting cold-chain resupply and auxiliary fuel cells.",
+                "detail": "Level-1 trauma center cleared for immediate ambulance offload.",
             },
             {
-                "id": "DEPOT-WEST",
-                "kind": "objective",
-                "callsign": "DEPOT-WEST",
-                "role": "Shore-Power Staging Hub",
-                "status": "POWERED // READY",
+                "id": "STAGING-WEST",
+                "kind": "station",
+                "callsign": "STAGING-WEST",
+                "role": "Fire & EMS Staging Lot",
+                "status": "CLEAR // POWERED",
                 "x": 150,
                 "y": 145,
-                "detail": "Backup generator yard where cargo can transfer to courier vans or recharge.",
+                "detail": "Clear municipal parking lot with helipad space if ground bridges stall.",
             },
             {
                 "id": "BRIDGE-NORTH",
-                "kind": "tripwire",
+                "kind": "checkpoint",
                 "callsign": "BRIDGE-NORTH",
-                "role": "Single Viable River Crossing",
+                "role": "Priority River Crossing",
                 "status": "OPEN // 1 LANE",
                 "x": 385,
                 "y": 105,
-                "detail": "If traffic queue exceeds 300m here, heavy trucks cannot turn around cleanly.",
+                "detail": "Controlled by PD-TRAFFIC-2; if queue locks up here, divert to helipad transfer.",
             },
         ],
     },
     {
-        "id": "alpine_rescue",
-        "code": "OP // ALPINE RESCUE",
-        "title": "High-Altitude Search & Medevac Window",
-        "threat_level": "CRITICAL",
-        "window": "T-01:30:00",
-        "sector": "SECTOR 12 // CREST BASIN",
+        "id": "home_care_storm",
+        "code": "INC // HOME CARE & SOCIAL WORK",
+        "title": "Home Health & Social Worker Storm Outreach",
+        "priority_level": "HIGH",
+        "window": "T-01:45:00",
+        "sector": "COUNTY ZONE 07 // RIDGE & CREEK",
         "brief": (
-            "An emergency locator beacon triggered at 3,400m ahead of an incoming cloud deck. "
-            "KESTREL-1 and KESTREL-2 are on foot while HELO-MED holds below the ridge."
+            "An ice storm knocked out neighborhood power, putting home-bound oxygen patients and elderly "
+            "clients at risk. NURSE-01, SW-TEAM-2, and VAN-RELIEF must coordinate wellness checks and transfers."
         ),
         "default_prompt": (
-            "Cloud ceiling is dropping toward SADDLE-PASS in 50 minutes and avalanche risk just rose on "
-            "the east chute. Should KESTREL-1 traverse the upper ridge directly to BEACON-SITE, ascend "
-            "with KESTREL-2 via the sheltered west spur, or trigger early hoist extraction at SADDLE-PASS?"
+            "POWER OUTAGE hit Ridge District and BLACK ICE HILL is slowing vehicles. Should NURSE-01 push "
+            "with chains to CLIENT-RIDGE first for oxygen battery swap while SW-TEAM-2 checks downtown seniors, "
+            "or bring VAN-RELIEF via CREEK-CROSSING to evacuate high-risk clients to COMMUNITY-HUB?"
         ),
         "default_context": (
-            "90 minutes of daylight left; HELO-MED cannot fly IMC above 3,100m; patient hypothermia "
-            "risk rises sharply after 60 minutes."
+            "Home health nursing & municipal social work dispatch; 90m until sunset; 3 clients on backup "
+            "oxygen concentrators (~2h remaining); warm shelter open at COMMUNITY-HUB."
         ),
         "terrain": [
             {
                 "kind": "ridge",
                 "d": "M 70,370 Q 210,230 355,210 T 650,95",
-                "label": "CREST LINE 3400M",
+                "label": "RIDGE ROAD",
                 "lx": 330,
                 "ly": 182,
             },
@@ -328,226 +328,225 @@ MISSIONS: list[dict[str, Any]] = [
         "routes": [
             {
                 "id": "RTE-PRIMARY",
-                "name": "West Spur Ascent",
+                "name": "Creek Road Plowed Route",
                 "kind": "primary",
                 "points": [[140, 355], [260, 290], [360, 215], [545, 145]],
             },
             {
                 "id": "RTE-FALLBACK",
-                "name": "Saddle Medevac Extract",
+                "name": "Shelter Shuttle Loop",
                 "kind": "fallback",
                 "points": [[545, 145], [360, 215], [210, 210], [125, 165]],
             },
         ],
-        "threats": [
+        "hazards": [
             {
-                "id": "THREAT-AVALANCHE",
-                "label": "AVALANCHE CHUTE",
+                "id": "HAZ-ICE",
+                "label": "BLACK ICE HILL",
                 "x": 475,
                 "y": 270,
-                "r": 65,
-                "detail": "Unstable wind-slab on 38-degree east face; triggered by afternoon warming.",
+                "r": 62,
+                "detail": "Steep 9% grade unsalted; AWD with tire chains required.",
             },
             {
-                "id": "THREAT-CEILING",
-                "label": "LOW CEILING",
+                "id": "HAZ-OUTAGE",
+                "label": "POWER OUTAGE",
                 "x": 215,
                 "y": 140,
-                "r": 62,
-                "detail": "Advancing stratus deck dropping visibility below VFR hoist minimums.",
+                "r": 58,
+                "detail": "Grid outage affecting home medical devices and residential heating.",
             },
         ],
         "markers": [
             {
-                "id": "KESTREL-1",
-                "kind": "operative",
-                "callsign": "KESTREL-1",
-                "role": "Lead Alpine Medic Team",
-                "status": "ASCENDING // 2950M",
+                "id": "NURSE-01",
+                "kind": "unit",
+                "callsign": "NURSE-01",
+                "role": "Visiting Home Health RN",
+                "status": "EN ROUTE // AWD + CHAINS",
                 "x": 260,
                 "y": 290,
                 "heading": 42,
-                "detail": "2-person ski mountaineer pair with thermal sled and trauma kit.",
+                "detail": "Carrying 4 portable oxygen tanks, thermal blankets, and vitals kit.",
             },
             {
-                "id": "KESTREL-2",
-                "kind": "operative",
-                "callsign": "KESTREL-2",
-                "role": "Technical Rope Support",
-                "status": "STAGED // TRAILHEAD",
+                "id": "SW-TEAM-2",
+                "kind": "unit",
+                "callsign": "SW-TEAM-2",
+                "role": "Social Worker Outreach Pair",
+                "status": "WELLNESS CHECKS",
                 "x": 140,
                 "y": 355,
                 "heading": 55,
-                "detail": "Carrying heavy litters and avalanche probes; 35m behind KESTREL-1.",
+                "detail": "Coordinating client family notifications, medications, and shelter intake.",
             },
             {
-                "id": "HELO-MED",
-                "kind": "operative",
-                "callsign": "HELO-MED",
-                "role": "Air Ambulance Hoist",
-                "status": "ORBIT // VALLEY",
+                "id": "VAN-RELIEF",
+                "kind": "unit",
+                "callsign": "VAN-RELIEF",
+                "role": "Wheelchair Accessible Shuttle",
+                "status": "WARMING // READY",
                 "x": 125,
                 "y": 165,
                 "heading": 110,
-                "detail": "VFR-only twin-engine medevac; 55m fuel before mandatory valley refuel.",
+                "detail": "Heated ADA van with 6 passenger seats and 2 wheelchair tie-downs.",
             },
             {
-                "id": "BEACON-SITE",
-                "kind": "objective",
-                "callsign": "BEACON-SITE",
-                "role": "Distress Beacon Location",
-                "status": "SIGNAL ACTIVE",
+                "id": "CLIENT-RIDGE",
+                "kind": "station",
+                "callsign": "CLIENT-RIDGE",
+                "role": "High-Priority Home Care Cluster",
+                "status": "O2 BATTERY LOW (2h)",
                 "x": 545,
                 "y": 145,
-                "detail": "Confirmed GPS fix on north bench above the avalanche chute.",
+                "detail": "Three elderly residents on home oxygen; priority wellness and power check.",
             },
             {
-                "id": "BASE-CAMP",
-                "kind": "objective",
-                "callsign": "BASE-CAMP",
-                "role": "Warmed Ground Shelter",
-                "status": "READY",
+                "id": "COMMUNITY-HUB",
+                "kind": "station",
+                "callsign": "COMMUNITY-HUB",
+                "role": "Heated Warming & Medical Shelter",
+                "status": "GENERATOR ON // OPEN",
                 "x": 115,
                 "y": 395,
-                "detail": "Heated ambulance staging area if air hoist is socked in.",
+                "detail": "Backup-powered community center staffed by municipal social services.",
             },
             {
-                "id": "SADDLE-PASS",
-                "kind": "tripwire",
-                "callsign": "SADDLE-PASS",
-                "role": "Hoist & Weather Gate",
-                "status": "CLEARING // MARGINAL",
+                "id": "CREEK-CROSSING",
+                "kind": "checkpoint",
+                "callsign": "CREEK-CROSSING",
+                "role": "Road Plow & Traction Check",
+                "status": "PASSABLE // CAUTION",
                 "x": 360,
                 "y": 215,
-                "detail": "Highest flat landing/hoist shelf below cloud deck; commit/abort gate at T+40m.",
+                "detail": "Decision point: if county plow hasn't salted above here, turn back non-chain vans.",
             },
         ],
     },
     {
-        "id": "shadow_audit",
-        "code": "OP // SHADOW AUDIT",
-        "title": "Facility & Network Incident Containment (Tabletop)",
-        "threat_level": "HIGH",
+        "id": "wildfire_evac",
+        "code": "INC // WILDFIRE & EVACUATION",
+        "title": "Fire Dept, Police & Social Care Assisted Evacuation",
+        "priority_level": "CRITICAL",
         "window": "T-00:45:00",
-        "sector": "SITE-02 // CORE CAMPUS",
+        "sector": "VALLEY ZONE 02 // OAK CANYON",
         "brief": (
-            "Blue-team tabletop exercise: anomalous east-west telemetry appeared in Server Rack B "
-            "simultaneously with an unscheduled badge fault at the East Gate."
+            "Brush fire crossed the east ridge near an assisted-living facility. Fire engines, police "
+            "traffic units, and social-service transport must evacuate residents cleanly before smoke closes CANYON-GATE."
         ),
         "default_prompt": (
-            "Rack-B telemetry shows unauthorized lateral scanning toward CORE-VAULT while East Gate "
-            "camera feed dropped offline. Should CYBER-2 sever the trunk to ISOLATION-NET immediately "
-            "(risking production downtime), shadow-log for 15 minutes while SENTINEL-1 secures BADGE-AIRLOCK, "
-            "or execute full site lockdown?"
+            "FIRE FRONT is spotting toward Oakridge Care Home while ROAD DEBRIS slowed traffic on the east spur. "
+            "Should PD-EVAC-5 lock down inbound traffic at CANYON-GATE immediately while BRUSH-22 holds the "
+            "line and SW-WELLNESS evacuates residents to REC-SHELTER, or shelter-in-place in the sprinkler wing?"
         ),
         "default_context": (
-            "Tabletop blue-team incident response; SLA penalty triggers if production goes dark >20m; "
-            "evidence preservation required for post-incident forensics."
+            "Joint Fire/Police/Social Services emergency; 18 assisted-living residents (6 non-ambulatory); "
+            "45-minute safe road window before heavy ember cast."
         ),
         "terrain": [
             {
                 "kind": "compound",
                 "d": "M 110,80 L 610,80 L 610,380 L 110,380 Z M 310,80 L 310,380 M 110,230 L 610,230",
-                "label": "CAMPUS PERIMETER",
-                "lx": 175,
+                "label": "OAKRIDGE CARE CAMPUS",
+                "lx": 150,
                 "ly": 100,
             },
         ],
         "routes": [
             {
                 "id": "RTE-PRIMARY",
-                "name": "Containment Sweep",
+                "name": "West Canyon Evac Corridor",
                 "kind": "primary",
-                "points": [[165, 310], [310, 230], [490, 155]],
+                "points": [[490, 155], [310, 230], [165, 310]],
             },
             {
                 "id": "RTE-FALLBACK",
-                "name": "Airgap Cutover",
+                "name": "Sprinkler Wing Transfer",
                 "kind": "fallback",
                 "points": [[490, 155], [490, 315], [175, 155]],
             },
         ],
-        "threats": [
+        "hazards": [
             {
-                "id": "THREAT-RACK",
-                "label": "ANOMALY RACK-B",
-                "x": 430,
-                "y": 155,
-                "r": 58,
-                "detail": "Elevated lateral SMB/SSH bursts originating from staging subnet.",
+                "id": "HAZ-FIRE",
+                "label": "FIRE FRONT",
+                "x": 545,
+                "y": 145,
+                "r": 56,
+                "detail": "Fast-moving brush fire 600m east of facility with wind-driven embers.",
             },
             {
-                "id": "THREAT-GATE",
-                "label": "EAST GATE BLIND",
-                "x": 585,
-                "y": 295,
-                "r": 52,
-                "detail": "Physical perimeter sensor offline; maintenance ticket unverified.",
+                "id": "HAZ-DEBRIS",
+                "label": "ROAD DEBRIS",
+                "x": 565,
+                "y": 300,
+                "r": 50,
+                "detail": "Downed tree limbs blocking the east service driveway.",
             },
         ],
         "markers": [
             {
-                "id": "SENTINEL-1",
-                "kind": "operative",
-                "callsign": "SENTINEL-1",
-                "role": "Physical Security Lead",
-                "status": "DISPATCHED",
+                "id": "BRUSH-22",
+                "kind": "unit",
+                "callsign": "BRUSH-22",
+                "role": "Wildland Fire Engine",
+                "status": "STRUCTURE DEFENSE",
+                "x": 450,
+                "y": 175,
+                "heading": 60,
+                "detail": "Protecting east perimeter and wetting down roof line near Oakridge Care.",
+            },
+            {
+                "id": "PD-EVAC-5",
+                "kind": "unit",
+                "callsign": "PD-EVAC-5",
+                "role": "Police Evacuation & Traffic Unit",
+                "status": "CONTROLLING GATE",
+                "x": 235,
+                "y": 265,
+                "heading": 225,
+                "detail": "Clearing outbound evacuation lane and blocking non-emergency inbound vehicles.",
+            },
+            {
+                "id": "SW-WELLNESS",
+                "kind": "unit",
+                "callsign": "SW-WELLNESS",
+                "role": "Social Services & Care Transport",
+                "status": "LOADING RESIDENTS",
+                "x": 385,
+                "y": 195,
+                "heading": 240,
+                "detail": "Coordinating medical charts, wheelchairs, and 2 paratransit buses.",
+            },
+            {
+                "id": "REC-SHELTER",
+                "kind": "station",
+                "callsign": "REC-SHELTER",
+                "role": "Municipal Red Cross / Care Shelter",
+                "status": "STAFFED // READY",
                 "x": 165,
                 "y": 310,
-                "heading": 40,
-                "detail": "2-guard response team moving to verify East Gate sensor fault.",
+                "detail": "School gym outside smoke plume with nursing cots and backup generators.",
             },
             {
-                "id": "CYBER-2",
-                "kind": "operative",
-                "callsign": "CYBER-2",
-                "role": "SOC Incident Lead",
-                "status": "TRIAGING // NOC",
-                "x": 205,
-                "y": 155,
-                "heading": 90,
-                "detail": "Capturing PCAP mirror from Rack-B switch before deciding on port isolation.",
-            },
-            {
-                "id": "GATE-OPS",
-                "kind": "operative",
-                "callsign": "GATE-OPS",
-                "role": "Access Control Desk",
-                "status": "MONITORING",
-                "x": 520,
-                "y": 325,
-                "heading": 330,
-                "detail": "Ready to freeze badge group tokens campus-wide on command.",
-            },
-            {
-                "id": "CORE-VAULT",
-                "kind": "objective",
-                "callsign": "CORE-VAULT",
-                "role": "Primary Data & Key Cluster",
-                "status": "PROTECTED",
-                "x": 490,
-                "y": 155,
-                "detail": "Crown-jewel signing cluster; zero anomalous sessions observed so far.",
-            },
-            {
-                "id": "ISOLATION-NET",
-                "kind": "objective",
-                "callsign": "ISOLATION-NET",
-                "role": "Quarantine VLAN Sinkhole",
-                "status": "ARMED",
+                "id": "HYDRANT-MAIN",
+                "kind": "station",
+                "callsign": "HYDRANT-MAIN",
+                "role": "High-Pressure Water Supply",
+                "status": "ACTIVE // 90 PSI",
                 "x": 175,
                 "y": 155,
-                "detail": "One-command BGP/VLAN quarantine preserving memory snapshots.",
+                "detail": "Primary municipal main feeding campus sprinkler system and tender refill.",
             },
             {
-                "id": "BADGE-AIRLOCK",
-                "kind": "tripwire",
-                "callsign": "BADGE-AIRLOCK",
-                "role": "Core Hallway Mantrap",
-                "status": "LOCKED // AUDIT",
+                "id": "CANYON-GATE",
+                "kind": "checkpoint",
+                "callsign": "CANYON-GATE",
+                "role": "Evacuation Cutoff Gate",
+                "status": "OPEN // MONITORED",
                 "x": 310,
                 "y": 230,
-                "detail": "Any unescorted badge event here triggers immediate hard airgap.",
+                "detail": "If visibility drops below 30m here, halt bus departure and shelter in sprinkler wing.",
             },
         ],
     },
@@ -555,7 +554,7 @@ MISSIONS: list[dict[str, Any]] = [
 
 
 def get_mission(mission_id: str) -> dict[str, Any] | None:
-    """Return a mission preset dictionary by ID."""
+    """Return a scenario preset dictionary by ID."""
     for mission in MISSIONS:
         if mission["id"] == mission_id:
             return mission
@@ -563,31 +562,33 @@ def get_mission(mission_id: str) -> dict[str, Any] | None:
 
 
 def format_map_picture(map_state: dict[str, Any] | None) -> str:
-    """Serialize live frontend tactical map state into a concise text picture for the LLM."""
+    """Serialize live frontend dispatch map state into a concise text picture for the LLM."""
     if not isinstance(map_state, dict) or not map_state:
         return ""
 
     mission_id = str(map_state.get("mission_id") or "")
     mission = get_mission(mission_id)
-    code = str(map_state.get("code") or (mission["code"] if mission else "CUSTOM OPS"))
+    code = str(map_state.get("code") or (mission["code"] if mission else "CUSTOM DISPATCH"))
     sector = str(map_state.get("sector") or (mission["sector"] if mission else "UNSPECIFIED SECTOR"))
-    threat_level = str(map_state.get("threat_level") or (mission["threat_level"] if mission else "UNKNOWN"))
+    priority_level = str(
+        map_state.get("priority_level") or (mission["priority_level"] if mission else "STANDARD")
+    )
     window = str(map_state.get("window") or (mission["window"] if mission else "UNSPECIFIED"))
 
     lines = [
-        f"LIVE TACTICAL MAP PICTURE ({code} | {sector} | Threat: {threat_level} | Window: {window}):"
+        f"LIVE DISPATCH MAP PICTURE ({code} | {sector} | Priority: {priority_level} | Window: {window}):"
     ]
 
     markers = map_state.get("markers")
     if not isinstance(markers, list) and mission:
         markers = mission["markers"]
     if isinstance(markers, list) and markers:
-        lines.append("Plotted Assets & Nodes:")
+        lines.append("Active Field Units & Stations:")
         for m in markers:
             if not isinstance(m, dict):
                 continue
             callsign = str(m.get("callsign") or m.get("id") or "UNIT")
-            kind = str(m.get("kind") or "marker").upper()
+            kind = str(m.get("kind") or "unit").upper()
             x = float(m.get("x") or 0)
             y = float(m.get("y") or 0)
             grid = str(m.get("grid") or coords_to_grid(x, y))
@@ -597,19 +598,19 @@ def format_map_picture(map_state: dict[str, Any] | None) -> str:
             role_part = f" ({role})" if role else ""
             lines.append(f"- [{kind}] {callsign}{role_part} @ Grid {grid} — {status}{tag}")
 
-    threats = map_state.get("threats")
-    if not isinstance(threats, list) and mission:
-        threats = mission["threats"]
-    if isinstance(threats, list) and threats:
-        lines.append("Active Threat Zones:")
-        for t in threats:
-            if not isinstance(t, dict):
+    hazards = map_state.get("hazards")
+    if not isinstance(hazards, list) and mission:
+        hazards = mission["hazards"]
+    if isinstance(hazards, list) and hazards:
+        lines.append("Active Hazard Zones:")
+        for h in hazards:
+            if not isinstance(h, dict):
                 continue
-            label = str(t.get("label") or t.get("id") or "THREAT")
-            x = float(t.get("x") or 0)
-            y = float(t.get("y") or 0)
-            grid = str(t.get("grid") or coords_to_grid(x, y))
-            detail = str(t.get("detail") or "")
+            label = str(h.get("label") or h.get("id") or "HAZARD")
+            x = float(h.get("x") or 0)
+            y = float(h.get("y") or 0)
+            grid = str(h.get("grid") or coords_to_grid(x, y))
+            detail = str(h.get("detail") or "")
             lines.append(f"- {label} centered @ Grid {grid}" + (f": {detail}" if detail else ""))
 
     routes = map_state.get("routes")
@@ -621,13 +622,17 @@ def format_map_picture(map_state: dict[str, Any] | None) -> str:
             if not isinstance(r, dict):
                 continue
             pts = r.get("points") or []
-            grids = " -> ".join(coords_to_grid(float(p[0]), float(p[1])) for p in pts if isinstance(p, (list, tuple)) and len(p) >= 2)
+            grids = " -> ".join(
+                coords_to_grid(float(p[0]), float(p[1]))
+                for p in pts
+                if isinstance(p, (list, tuple)) and len(p) >= 2
+            )
             route_summaries.append(f"{r.get('name', r.get('id', 'Route'))} ({r.get('kind', 'route')}): {grids}")
         if route_summaries:
             lines.append("Plotted Routes: " + " | ".join(route_summaries))
 
     selected = str(map_state.get("selected_id") or "").strip()
     if selected:
-        lines.append(f"Operator Focused Asset: {selected}")
+        lines.append(f"Dispatcher Focused Unit: {selected}")
 
     return "\n".join(lines)

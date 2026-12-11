@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>GRIDLINE // Tactical Decision Engine</title>
+  <title>GRIDLINE // Field Dispatch &amp; Incident Workbench</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -19,8 +19,8 @@
         <polygon points="18,14 22,18 18,22 14,18" fill="currentColor" />
       </svg>
       <div>
-        <div class="brand-title">GRIDLINE <span class="brand-sub">// TACTICAL DECISION ENGINE</span></div>
-        <div class="brand-meta" id="zuluClock">UTC --:--:--Z &bull; LOCAL OFFLINE INFERENCE</div>
+        <div class="brand-title">GRIDLINE <span class="brand-sub">// FIELD DISPATCH &amp; INCIDENT WORKBENCH</span></div>
+        <div class="brand-meta" id="zuluClock">UTC --:--:--Z &bull; OFFLINE PUBLIC SAFETY &amp; FIELD CARE ENGINE</div>
       </div>
     </div>
 
@@ -36,15 +36,15 @@
   </header>
 
   <div class="workbench">
-    <!-- LEFT PANE: LIVE TACTICAL OPS MAP & ASSET ROSTER -->
+    <!-- LEFT PANE: LIVE DISPATCH MAP & UNIT ROSTER -->
     <section class="pane map-pane">
       <div class="pane-header">
         <div class="mission-select-wrap">
-          <label for="missionSelect" class="micro-label">OPERATION</label>
+          <label for="missionSelect" class="micro-label">SCENARIO</label>
           <select id="missionSelect" class="ctrl-select mission-select"></select>
         </div>
         <div class="mission-badges">
-          <span class="badge threat" id="threatBadge">CRITICAL</span>
+          <span class="badge priority" id="priorityBadge">PRIORITY 1</span>
           <span class="badge window" id="windowBadge">T-02:15:00</span>
         </div>
       </div>
@@ -52,25 +52,25 @@
       <div class="map-toolbar">
         <div class="tool-group" aria-label="Map layers">
           <button type="button" class="tool-pill active" data-layer="routes">Routes</button>
-          <button type="button" class="tool-pill active" data-layer="threats">Threats</button>
+          <button type="button" class="tool-pill active" data-layer="hazards">Hazards</button>
           <button type="button" class="tool-pill active" data-layer="grid">Grid</button>
           <button type="button" class="tool-pill active" data-layer="labels">Labels</button>
         </div>
-        <div class="tool-group" aria-label="Drop tactical markers">
-          <button type="button" class="tool-pill drop-btn" data-drop="operative">+ Operative</button>
-          <button type="button" class="tool-pill drop-btn" data-drop="tripwire">+ Tripwire</button>
-          <button type="button" class="tool-pill drop-btn" data-drop="threat">+ Threat</button>
+        <div class="tool-group" aria-label="Drop dispatch markers">
+          <button type="button" class="tool-pill drop-btn" data-drop="unit">+ Unit</button>
+          <button type="button" class="tool-pill drop-btn" data-drop="checkpoint">+ Checkpoint</button>
+          <button type="button" class="tool-pill drop-btn" data-drop="hazard">+ Hazard</button>
           <button type="button" class="tool-pill" id="resetMapBtn" title="Reset custom markers">Reset</button>
         </div>
       </div>
 
       <div class="map-stage" id="mapStage">
-        <div class="map-hud-tl" id="sectorLabel">SECTOR 04</div>
+        <div class="map-hud-tl" id="sectorLabel">HARBOR SECTOR 04</div>
         <div class="map-hud-tr" id="cursorGrid">GRID --</div>
-        <div class="map-hud-bl" id="dropHint">Click unit to inspect &bull; Drop tools place live waypoints</div>
-        <svg id="opsMap" viewBox="0 0 720 460" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Interactive Operations Map">
+        <div class="map-hud-bl" id="dropHint">Click unit to inspect &bull; Drop tools place field waypoints</div>
+        <svg id="opsMap" viewBox="0 0 720 460" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Interactive Dispatch Map">
           <defs>
-            <pattern id="threatHatch" width="8" height="8" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+            <pattern id="hazardHatch" width="8" height="8" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
               <line x1="0" y1="0" x2="0" y2="8" stroke="#f43f5e" stroke-width="1.6" stroke-opacity="0.35" />
             </pattern>
             <radialGradient id="radarGlow" cx="50%" cy="50%" r="50%">
@@ -94,58 +94,58 @@
               <path d="M 360,230 L 360,20 A 210,210 0 0,1 510,85 Z" fill="url(#radarGlow)" opacity="0.55" />
             </g>
           </g>
-          <g id="layerThreats"></g>
+          <g id="layerHazards"></g>
           <g id="layerRoutes"></g>
           <g id="layerMarkers"></g>
           <g id="layerSelection"></g>
         </svg>
       </div>
 
-      <!-- ENTITY INSPECTOR -->
+      <!-- UNIT INSPECTOR -->
       <div class="inspector-card" id="inspectorCard">
         <div class="inspector-head">
-          <span class="inspector-callsign" id="inspCallsign">SELECT AN ASSET</span>
+          <span class="inspector-callsign" id="inspCallsign">SELECT A UNIT</span>
           <span class="inspector-grid" id="inspGrid">--</span>
         </div>
-        <div class="inspector-sub" id="inspSub">Click any operative, objective, or threat zone on the map or roster.</div>
+        <div class="inspector-sub" id="inspSub">Click any field unit, station, or hazard zone on the map or roster.</div>
         <div class="inspector-detail" id="inspDetail"></div>
         <div class="inspector-actions" id="inspActions" style="display:none;">
-          <button type="button" class="mini-btn primary" id="inspQueryBtn">Query LLM About Asset</button>
+          <button type="button" class="mini-btn primary" id="inspQueryBtn">Assess Selected Unit</button>
           <button type="button" class="mini-btn danger" id="inspRemoveBtn" style="display:none;">Remove Marker</button>
         </div>
       </div>
 
-      <!-- ASSET ROSTER -->
+      <!-- ACTIVE UNITS & STATIONS -->
       <div class="roster-wrap">
-        <div class="roster-title">TACTICAL ASSET ROSTER <span id="rosterCount">0</span></div>
+        <div class="roster-title">ACTIVE UNITS &amp; STATIONS <span id="rosterCount">0</span></div>
         <div class="roster-list" id="rosterList"></div>
       </div>
     </section>
 
-    <!-- RIGHT PANE: MISSION BRIEF, DECISION FEED & COMPOSER -->
+    <!-- RIGHT PANE: SCENARIO BRIEF, DECISION FEED & COMPOSER -->
     <section class="pane ops-pane">
       <div class="mission-banner" id="missionBanner">
         <div class="banner-top">
           <div>
-            <div class="banner-title" id="bannerTitle">OP // HARBOR EXFIL</div>
+            <div class="banner-title" id="bannerTitle">INC // MARITIME RESCUE</div>
             <div class="banner-brief" id="bannerBrief"></div>
           </div>
         </div>
         <div class="banner-actions">
           <button type="button" class="demo-btn primary" id="runFastDemoBtn">Run Fast 2-Pass Tree</button>
           <button type="button" class="demo-btn" id="runDeepDemoBtn">Run Deep 3-Pass Tree</button>
-          <button type="button" class="demo-btn" id="runChatDemoBtn">Ask Tactical Chat</button>
+          <button type="button" class="demo-btn" id="runChatDemoBtn">Ask Dispatch Chat</button>
         </div>
       </div>
 
       <main class="feed" id="chatLog">
         <div class="empty-state" id="emptyState">
-          <div class="empty-kicker">READY FOR TASKING</div>
-          <h2>GRIDLINE Multi-Pass Decision Workbench</h2>
+          <div class="empty-kicker">PUBLIC SAFETY &amp; FIELD CARE</div>
+          <h2>GRIDLINE Multi-Pass Dispatch Workbench</h2>
           <p>
-            The live tactical picture on the left (operatives, grid coordinates, routes, and threat zones)
-            is synced directly into every prompt. Launch a mission preset above, drop custom waypoints on the map,
-            or enter your own operational dilemma below.
+            Offline local-AI decision-support workbench built for maritime rescue, fire departments,
+            EMS/ambulances, police, social workers, and home-care teams. The live map on the left
+            (units, grid coordinates, routes, and weather/road hazards) syncs directly into every prompt.
           </p>
         </div>
       </main>
@@ -153,7 +153,7 @@
       <footer class="composer">
         <div class="toolbar">
           <div class="mode-group" role="group" aria-label="Inference mode">
-            <button type="button" class="mode-btn active" id="modeChatBtn" data-mode="chat">Ops Chat</button>
+            <button type="button" class="mode-btn active" id="modeChatBtn" data-mode="chat">Dispatch Chat</button>
             <button type="button" class="mode-btn" id="modeFastTreeBtn" data-mode="two_pass">Fast 2-Pass Tree</button>
             <button type="button" class="mode-btn" id="modeTreeBtn" data-mode="three_pass">Deep 3-Pass Tree</button>
           </div>
@@ -161,7 +161,7 @@
             <input type="checkbox" id="noThinkToggle" checked />
             Fast (no_think)
           </label>
-          <label class="toggle" title="Include live tactical map positions, grid refs, and threats in prompt">
+          <label class="toggle" title="Include live dispatch map positions, grid refs, and hazards in prompt">
             <input type="checkbox" id="attachMapToggle" checked />
             Attach Map
           </label>
@@ -173,10 +173,10 @@
               <option value="4">4</option>
             </select>
           </label>
-          <input type="text" id="contextInput" class="context-input" placeholder="Mission constraints (timers, fuel, comms limits, rules of engagement)..." />
+          <input type="text" id="contextInput" class="context-input" placeholder="Field constraints (shift limits, weather window, ambulance ETA, SOPs)..." />
         </div>
         <div class="input-row">
-          <textarea id="promptInput" placeholder="Enter operational dilemma, branch question, or follow-up... (Enter to execute, Shift+Enter for newline)"></textarea>
+          <textarea id="promptInput" placeholder="Enter dispatch scenario, routing question, or follow-up... (Enter to execute, Shift+Enter for newline)"></textarea>
           <button type="button" class="execute-btn" id="sendBtn">Execute</button>
         </div>
       </footer>
