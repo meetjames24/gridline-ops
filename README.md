@@ -4,7 +4,7 @@
 
 Instead of letting a small local model (`4B`–`12B`) rush into a single shallow answer, **GRIDLINE** structures multi-pass decision support—framing constraints, running safety and risk pre-mortems, and compiling explicit `IF <signal> -> <action>` contingency branches—while syncing a live field dispatch map directly into the model's context.
 
-> **Intended Use & Scope:** GRIDLINE is built strictly as a civilian, defensive **emergency response, public safety, and community field-care decision-support tool** (for Coast Guard / harbor search & rescue, municipal fire & EMS dispatch, police traffic & evacuation coordination, visiting nurses, and social-service outreach). It runs 100% locally offline so agencies or tabletop trainers can evaluate routing, weather windows, and resource trade-offs with zero cloud data leakage.
+> **Intended Use & Scope:** **Decision support for training and tabletop use. Not validated for live dispatch. Humans decide.** GRIDLINE is built strictly as a civilian **emergency response, public safety, and community field-care tabletop workbench** (for Coast Guard / harbor search & rescue drills, municipal fire & EMS exercises, police traffic & evacuation training, visiting nurses, and social-service outreach). It runs 100% locally offline so instructors and planners can evaluate routing, weather windows, and resource trade-offs with zero cloud data leakage.
 
 ---
 
@@ -13,9 +13,17 @@ Instead of letting a small local model (`4B`–`12B`) rush into a single shallow
 When **Attach Map** is enabled, GRIDLINE serializes every plotted unit, station, checkpoint, hazard zone, and route (`A1`–`H6`) into the prompt and runs a structured multi-pass pipeline:
 
 1. **Map Sync & Framing (Pass 1):** Extracts the objective, hard constraints, unknowns, and distinct options—each stress-tested with a **safety & risk pre-mortem** ("assume this route failed—what broke and what is the early-warning checkpoint?").
-2. **Comparison Matrix & Branching Synthesis (Pass 2):** Streams a side-by-side comparison table and explicit **`IF <observable signal> -> <action>`** contingency cards, automatically turning unit callsigns (`MEDIC-07`, `PD-TRAFFIC-2`, `BRIDGE-NORTH`, `ST-JUDE-ER`) into clickable links that highlight that asset on the map.
+2. **Comparison Matrix & Branching Synthesis (Pass 2 / Fast):** Streams a side-by-side comparison table and explicit **`IF <observable signal> -> <action>`** contingency cards, automatically turning unit callsigns (`MEDIC-07`, `PD-TRAFFIC-2`, `BRIDGE-NORTH`, `ST-JUDE-ER`) into clickable links that highlight that asset on the map.
+3. **Isolated Per-Option Stress Tests (Pass 3 / Deep):** Runs a separate isolated safety pre-mortem on each individual option before synthesizing the final matrix and branching rules.
 
 ![GRIDLINE Fire, EMS & Police Decision Tree Generation](docs/ui-decision-tree.png)
+
+### One-Shot vs. Multi-Pass on the Same Prompt (`qwen3:8b`)
+
+| Approach | Output on `INC // FIRE, EMS & POLICE` Bridge-Closure Prompt |
+| :--- | :--- |
+| **Standard One-Shot** | *"Route MEDIC-07 across BRIDGE-NORTH with PD-TRAFFIC-2 escorting traffic to reach ST-JUDE-ER. Monitor the smoke plume and adjust if conditions worsen."* (No queue cutoff, no fallback plan, no reversibility check.) |
+| **GRIDLINE Multi-Pass** | Compares `OPT-1` (North Bridge, High reversibility before `E2`) vs. `OPT-2` (`STAGING-WEST` airlift) in a table + emits `IF BRIDGE-NORTH queue > 300m -> Divert MEDIC-07 to STAGING-WEST (B2)` + asks whether `PD-TRAFFIC-2` has physically locked outbound lanes yet. |
 
 ---
 
@@ -82,7 +90,7 @@ Open **`http://127.0.0.1:8811`** in your browser.
 
 ### 2. Run with `llama.cpp` (`serve.sh`) on Apple Silicon
 
-Start an optimized Metal server for Gemma 4 `E2B` or `E4B`:
+Tested live on a 16 GB Apple Silicon MacBook Air with **`qwen3:8b`** (`Q4_K_M`) via Ollama. `serve.sh` also includes ready-to-run `llama.cpp` Metal presets for **`unsloth/gemma-4-E2B-it-GGUF:Q4_K_M`** and **`unsloth/gemma-4-E4B-it-GGUF:Q4_K_M`** (configured for Metal offload + `q8_0` KV cache; not yet benchmarked end-to-end):
 
 ```bash
 ./serve.sh e4b

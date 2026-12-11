@@ -935,10 +935,10 @@
       }
       if (data.ok) {
         statusDot.className = "dot ok";
-        statusText.textContent = `ONLINE // ${modelSelect.value}`;
+        statusText.textContent = `LOCAL // ${modelSelect.value}`;
       } else {
         statusDot.className = "dot err";
-        statusText.textContent = `OFFLINE (${data.error || "check backend"})`;
+        statusText.textContent = `DISCONNECTED (${data.error || "check backend"})`;
       }
     } catch (_err) {
       statusDot.className = "dot err";
@@ -948,7 +948,7 @@
 
   modelSelect.addEventListener("change", () => {
     if (statusDot.classList.contains("ok")) {
-      statusText.textContent = `ONLINE // ${modelSelect.value}`;
+      statusText.textContent = `LOCAL // ${modelSelect.value}`;
     }
   });
 
