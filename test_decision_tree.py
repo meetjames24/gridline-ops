@@ -1,0 +1,416 @@
+#!/usr/bin/env python3
+"""Unit and integration tests for decision_tree.py using a local mock OpenAI HTTP server."""
+
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.request
+
+import decision_tree as dt
+import gridline
+import missions
+
+
+class MockLLMState:
+    """Thread-safe state shared by the mock OpenAI-compatible HTTP server."""
+
+    def __init__(self, mode: str = "json") -> None:
+        self.mode = mode
+        self.requests: list[dict] = []
+        self.lock = threading.Lock()
+
+
+def make_handler(state: MockLLMState):
+    class MockHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args) -> None:  # noqa: A002
+            return
+
+        def do_POST(self) -> None:  # noqa: N802
+            if self.path != "/v1/chat/completions":
+                self.send_response(404)
+                self.end_headers()
+                return
+
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length).decode("utf-8")
+            payload = json.loads(raw)
+
+            with state.lock:
+                state.requests.append(payload)
+                call_idx = len(state.requests)
+
+            system_msg = payload["messages"][0]["content"]
+            user_msg = payload["messages"][1]["content"]
+
+            if state.mode == "prose_fallback" and "Return ONLY valid JSON" in system_msg:
+                content = (
+                    "<think>Internal thinking trace to strip.</think>\n"
+                    "1. **Conservative Hedge**: Wait 48 hours and gather more telemetry.\n"
+                    "2. **Direct Launch**: Ship to 10% canary users right now.\n"
+                    "3. **Asymmetric Pivot**: Partner with an existing vendor for immediate coverage."
+                )
+            elif "Return ONLY valid JSON" in system_msg:
+                content = (
+                    "<think>Evaluating options carefully...</think>\n"
+                    "```json\n"
+                    "{\n"
+                    '  "objective": "Minimize operational risk while shipping on schedule",\n'
+                    '  "constraints": ["2-week deadline", "Zero downtime budget"],\n'
+                    '  "unknowns": ["Peak weekend traffic volume", "Vendor SLA reliability"],\n'
+                    '  "options": [\n'
+                    '    {"id": "OPT-1", "name": "Staged Canary", "summary": "Roll out to 5% traffic first.", "core_bet": "Metrics surface regressions quickly."},\n'
+                    '    {"id": "OPT-2", "name": "Full Cutover", "summary": "Switch all traffic at off-peak hours.", "core_bet": "Rollback script works cleanly."},\n'
+                    '    {"id": "OPT-3", "name": "Dual-Write Shadow", "summary": "Mirror traffic without user impact.", "core_bet": "Extra compute stays within budget."}\n'
+                    "  ]\n"
+                    "}\n"
+                    "```"
+                )
+            elif "adversarial pre-mortem" in system_msg:
+                content = (
+                    "### 1st & 2nd-Order Outcomes\n"
+                    "- **Best Case:** Clean signal within 24h.\n"
+                    "- **Expected Case:** Minor tuning required.\n"
+                    "- **Worst Case:** Silent data drift.\n"
+                    "### Pre-Mortem (Assume It Failed — Why?)\n"
+                    "- Alert thresholds were too loose.\n"
+                    "### Early-Warning Tripwires\n"
+                    "- Error rate > 1% for 5 minutes.\n"
+                    "### Reversibility & Cost\n"
+                    "- **Reversibility:** High\n"
+                    "- **Time & Resource Cost:** 1 engineer-day."
+                )
+            else:
+                content = (
+                    "## 1. Situation & Key Unknowns\n"
+                    f"Analyzed scenario (call #{call_idx}).\n\n"
+                    "## 2. Side-by-Side Comparison Matrix\n"
+                    "| Option | Expected Upside | Worst-Case Downside | Reversibility | Key Tripwire |\n"
+                    "| --- | --- | --- | --- | --- |\n"
+                    "| OPT-1 | Safe signal | Slow rollout | High | Error rate > 1% |\n\n"
+                    "## 3. Branching Decision Tree\n"
+                    "- IF error rate > 1% for 5m -> Roll back immediately.\n"
+                    "- IF canary clean for 24h -> Expand to 50%.\n\n"
+                    "## 4. Recommended Primary Path + Fallback Trigger\n"
+                    "Start with OPT-1; fall back if error rate exceeds 1%.\n\n"
+                    "## 5. Single Highest-Value Question to Answer First\n"
+                    "Can we verify automated rollback latency in staging before launch?"
+                )
+
+            if payload.get("stream"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                mid = max(1, len(content) // 2)
+                for chunk_text in (content[:mid], content[mid:]):
+                    ev = {
+                        "id": f"mock-{call_idx}",
+                        "object": "chat.completion.chunk",
+                        "choices": [{"index": 0, "delta": {"content": chunk_text}}],
+                    }
+                    self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode("utf-8"))
+                usage_ev = {
+                    "id": f"mock-{call_idx}",
+                    "object": "chat.completion.chunk",
+                    "choices": [],
+                    "usage": {
+                        "prompt_tokens": 100 + len(user_msg) // 10,
+                        "completion_tokens": 80,
+                        "total_tokens": 180,
+                    },
+                    "timings": {"predicted_per_second": 95.5},
+                }
+                self.wfile.write(f"data: {json.dumps(usage_ev)}\n\n".encode("utf-8"))
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+                return
+
+            response = {
+                "id": f"mock-{call_idx}",
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": content if state.mode != "reasoning_only" else "",
+                            "reasoning_content": content if state.mode == "reasoning_only" else "",
+                        },
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 100 + len(user_msg) // 10,
+                    "completion_tokens": 80,
+                    "total_tokens": 180,
+                },
+                "timings": {"predicted_per_second": 95.5},
+            }
+
+            encoded = json.dumps(response).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+
+    return MockHandler
+
+
+class DecisionTreeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.state = MockLLMState()
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.state))
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.base_url = f"http://127.0.0.1:{self.port}/v1"
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+
+    def test_three_pass_flow_and_telemetry(self) -> None:
+        client = dt.OpenAICompatClient(base_url=self.base_url, model="mock-gemma4")
+        result = dt.run_three_pass(
+            client,
+            scenario="Should we migrate our booking API before peak season?",
+            context="2 engineers, 2 weeks left.",
+            num_options=3,
+            quiet=True,
+        )
+        self.assertEqual(len(self.state.requests), 5)  # 1 enum + 3 premortems + 1 synth
+        self.assertIsNotNone(result.enumeration)
+        assert result.enumeration is not None
+        self.assertFalse(result.enumeration.used_fallback)
+        self.assertEqual(len(result.enumeration.options), 3)
+        self.assertEqual(len(result.premortems), 3)
+        self.assertIn("## 3. Branching Decision Tree", result.final_markdown)
+        summary = result.summary_dict()
+        self.assertEqual(summary["num_calls"], 5)
+        self.assertEqual(summary["total_completion_tokens"], 400)
+
+    def test_think_stripping_and_prose_fallback(self) -> None:
+        self.state.mode = "prose_fallback"
+        client = dt.OpenAICompatClient(base_url=self.base_url)
+        result = dt.run_three_pass(client, scenario="Pick a rollout strategy", num_options=3, quiet=True)
+        assert result.enumeration is not None
+        self.assertTrue(result.enumeration.used_fallback)
+        self.assertEqual(len(result.enumeration.options), 3)
+        self.assertEqual(result.enumeration.options[0].name, "Conservative Hedge")
+        self.assertNotIn("<think>", result.enumeration.raw_text)
+
+    def test_single_pass_mode(self) -> None:
+        client = dt.OpenAICompatClient(base_url=self.base_url)
+        result = dt.run_single_pass(client, scenario="Quick sanity test", num_options=3, quiet=True)
+        self.assertEqual(len(self.state.requests), 1)
+        self.assertEqual(result.mode, "single_pass")
+        self.assertIn("## 1. Situation & Key Unknowns", result.final_markdown)
+
+    def test_save_and_export_jsonl(self) -> None:
+        client = dt.OpenAICompatClient(base_url=self.base_url)
+        result = dt.run_three_pass(client, scenario="Test saving outputs", num_options=2, quiet=True)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            save_target = tmp_dir / "report.md"
+            jsonl_target = tmp_dir / "train.jsonl"
+
+            saved = dt.save_artifacts(result, save_path=save_target, out_dir=None)
+            self.assertIsNotNone(saved)
+            assert saved is not None
+            md_path, json_path = saved
+            self.assertTrue(md_path.exists())
+            self.assertTrue(json_path.exists())
+
+            trace_data = json.loads(json_path.read_text(encoding="utf-8"))
+            self.assertEqual(trace_data["mode"], "three_pass")
+            self.assertEqual(len(trace_data["calls"]), 4)  # 1 + 2 + 1
+
+            dt.append_training_jsonl(result, jsonl_target)
+            lines = jsonl_target.read_text(encoding="utf-8").strip().splitlines()
+            self.assertEqual(len(lines), 1)
+            row = json.loads(lines[0])
+            self.assertEqual([m["role"] for m in row["messages"]], ["system", "user", "assistant"])
+
+    def test_cli_subprocess_against_mock_server(self) -> None:
+        script_path = Path(__file__).resolve().parent / "decision_tree.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "runs"
+            jsonl_file = Path(tmp) / "traces.jsonl"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(script_path),
+                    "--base-url",
+                    self.base_url,
+                    "--options",
+                    "3",
+                    "--out-dir",
+                    str(out_dir),
+                    "--export-jsonl",
+                    str(jsonl_file),
+                    "Decide whether to build in-house or integrate an API.",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            self.assertIn("## 3. Branching Decision Tree", proc.stdout)
+            self.assertEqual(len(list(out_dir.glob("*.md"))), 1)
+            self.assertEqual(len(list(out_dir.glob("*.json"))), 1)
+            self.assertTrue(jsonl_file.exists())
+
+    def test_no_think_uses_reasoning_effort_none(self) -> None:
+        client = dt.OpenAICompatClient(base_url=self.base_url, no_think=True)
+        messages = [
+            {"role": "system", "content": "Be concise."},
+            {"role": "user", "content": "Hello world"},
+        ]
+        reply, _ = client.chat_messages("chat_turn", messages)
+        self.assertTrue(reply)
+        self.assertEqual(len(self.state.requests), 1)
+        sent = self.state.requests[0]
+        self.assertEqual(sent.get("reasoning_effort"), "none")
+        self.assertEqual(sent["messages"][-1]["content"], "Hello world")
+
+    def test_chat_messages_stream(self) -> None:
+        client = dt.OpenAICompatClient(base_url=self.base_url, no_think=True)
+        chunks: list[str] = []
+        reply, stats = client.chat_messages_stream(
+            "chat_turn",
+            [
+                {"role": "system", "content": "Be concise."},
+                {"role": "user", "content": "Give me a quick decision tree."},
+            ],
+            on_delta=chunks.append,
+        )
+        self.assertGreaterEqual(len(chunks), 2)
+        self.assertEqual("".join(chunks).strip(), reply)
+        self.assertEqual(stats.completion_tokens, 80)
+        self.assertTrue(self.state.requests[0].get("stream"))
+
+    def test_two_pass_mode(self) -> None:
+        client = dt.OpenAICompatClient(base_url=self.base_url, no_think=True)
+        streamed_chunks: list[str] = []
+        progress_msgs: list[str] = []
+        result = dt.run_two_pass(
+            client,
+            scenario="Compare two supplier contracts.",
+            num_options=2,
+            quiet=True,
+            on_progress=progress_msgs.append,
+            on_delta=streamed_chunks.append,
+        )
+        self.assertEqual(result.mode, "two_pass")
+        self.assertEqual(len(self.state.requests), 2)
+        self.assertFalse(self.state.requests[0].get("stream", False))
+        self.assertTrue(self.state.requests[1].get("stream", False))
+        self.assertEqual(len(progress_msgs), 2)
+        self.assertGreaterEqual(len(streamed_chunks), 2)
+        self.assertIn("## 3. Branching Decision Tree", result.final_markdown)
+
+    def test_missions_presets_and_map_picture(self) -> None:
+        self.assertEqual(len(missions.MISSIONS), 4)
+        for m in missions.MISSIONS:
+            self.assertTrue(m["markers"], msg=f"{m['id']} missing markers")
+            self.assertTrue(m["threats"], msg=f"{m['id']} missing threats")
+            self.assertTrue(m["routes"], msg=f"{m['id']} missing routes")
+
+        harbor = missions.get_mission("harbor_exfil")
+        assert harbor is not None
+        picture = missions.format_map_picture(
+            {
+                "mission_id": "harbor_exfil",
+                "markers": [*harbor["markers"], {"id": "OP-X1", "callsign": "OP-X1", "kind": "operative", "x": 360, "y": 230, "custom": True}],
+                "threats": harbor["threats"],
+                "routes": harbor["routes"],
+                "selected_id": "ALPHA-1",
+            }
+        )
+        self.assertIn("ALPHA-1", picture)
+        self.assertIn("OP-X1", picture)
+        self.assertIn("[USER-PLACED]", picture)
+        self.assertIn("JAMMING ZONE", picture)
+
+    def test_gridline_http_endpoints_and_map_context(self) -> None:
+        ui_state = gridline.GridlineState(base_url=self.base_url, default_model="mock-qwen3", api_key="local")
+        ui_server = ThreadingHTTPServer(("127.0.0.1", 0), gridline.make_handler(ui_state))
+        ui_port = ui_server.server_address[1]
+        ui_thread = threading.Thread(target=ui_server.serve_forever, daemon=True)
+        ui_thread.start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{ui_port}/") as r:
+                html = r.read().decode("utf-8")
+                self.assertEqual(r.status, 200)
+                self.assertIn("GRIDLINE", html)
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{ui_port}/static/app.js") as r:
+                js = r.read().decode("utf-8")
+                self.assertEqual(r.status, 200)
+                self.assertIn("opsMap", js)
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{ui_port}/api/missions") as r:
+                m_payload = json.loads(r.read().decode("utf-8"))
+                self.assertEqual(len(m_payload["missions"]), 4)
+
+            harbor = missions.get_mission("harbor_exfil")
+            assert harbor is not None
+            post_data = json.dumps(
+                {
+                    "mode": "two_pass",
+                    "message": "Evaluate extraction options.",
+                    "options": 2,
+                    "no_think": True,
+                    "map_state": {
+                        "mission_id": "harbor_exfil",
+                        "markers": harbor["markers"],
+                        "threats": harbor["threats"],
+                        "routes": harbor["routes"],
+                        "selected_id": "ALPHA-1",
+                    },
+                }
+            ).encode("utf-8")
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{ui_port}/api/chat",
+                data=post_data,
+                method="POST",
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req) as r:
+                self.assertEqual(r.status, 202)
+                job_id = json.loads(r.read().decode("utf-8"))["job_id"]
+
+            job = None
+            for _ in range(40):
+                with urllib.request.urlopen(f"http://127.0.0.1:{ui_port}/api/jobs/{job_id}") as r:
+                    job = json.loads(r.read().decode("utf-8"))
+                    if job["done"]:
+                        break
+                time.sleep(0.05)
+
+            assert job is not None
+            self.assertTrue(job["done"])
+            self.assertIsNone(job["error"])
+            self.assertEqual(job["result"]["mode"], "two_pass")
+            # Confirm the live tactical map picture reached the LLM prompt.
+            sent_prompt = self.state.requests[0]["messages"][-1]["content"]
+            self.assertIn("ALPHA-1", sent_prompt)
+            self.assertIn("LZ-HARBOR", sent_prompt)
+        finally:
+            ui_server.shutdown()
+            ui_server.server_close()
+            ui_thread.join(timeout=2)
+
+
+if __name__ == "__main__":
+    unittest.main()
