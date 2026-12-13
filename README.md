@@ -72,7 +72,11 @@ flowchart LR
 - **Local Apple Silicon Speed Tuning:**
   - `serve.sh` launches `llama.cpp` with Metal offload (`-ngl 99`), Flash Attention (`-fa on`), `q8_0` KV cache (`-ctk q8_0 -ctv q8_0`), and `--fit on`.
   - Disables Qwen 3 hidden reasoning overhead via `"reasoning_effort": "none"` when **Fast (`no_think`)** is checked.
-- **Zero External Dependencies:** Pure Python 3 standard library backend (`gridline.py`, `decision_tree.py`, `missions.py`) and vanilla HTML/CSS/JS frontend—works 100% offline.
+- **3 Selectable LLM Providers ("Fuelers"):** Switch live in the topbar or via `--provider`:
+  - **Local LLM (Ollama / `llama.cpp`):** 100% offline OpenAI-compatible inference (`LOCAL // qwen3:8b`, Gemma 4, etc.).
+  - **Claude CLI (`claude -p`):** Uses your installed Claude Code CLI (`--tools ""`, `--no-session-persistence`) when signed in locally.
+  - **Gemini CLI (`gemini -p`):** Uses your installed Gemini CLI (`--approval-mode plan`) when authenticated via `GEMINI_API_KEY` or interactive `gemini` login.
+- **Zero External Dependencies:** Pure Python 3 standard library backend (`gridline.py`, `decision_tree.py`, `missions.py`) and vanilla HTML/CSS/JS frontend.
 
 ---
 
@@ -102,6 +106,18 @@ Then point GRIDLINE at `llama serve` (`http://127.0.0.1:8080/v1`):
 python3 gridline.py --base-url http://127.0.0.1:8080/v1 --model local --port 8811
 ```
 
+### 3. Use Claude CLI or Gemini CLI Instead of (or Alongside) Local Models
+
+If `claude` or `gemini` is installed on your machine, GRIDLINE auto-discovers it and exposes all three providers in the topbar dropdown—or you can launch with a default provider directly:
+
+```bash
+# Default to Claude CLI (requires prior `claude` auth)
+python3 gridline.py --provider claude --port 8811
+
+# Default to Gemini CLI (requires `GEMINI_API_KEY` or `gemini` interactive login)
+python3 gridline.py --provider gemini --port 8811
+```
+
 ---
 
 ## Headless CLI Usage
@@ -109,13 +125,19 @@ python3 gridline.py --base-url http://127.0.0.1:8080/v1 --model local --port 881
 Run the decision engine directly from the terminal without the web UI:
 
 ```bash
-# Fast 2-Pass Decision Tree
+# Fast 2-Pass Decision Tree on Local Ollama
 python3 decision_tree.py \
+  --provider local \
   --base-url http://127.0.0.1:11434/v1 \
   --model qwen3:8b \
+  --no-think \
   --two-pass \
   --out-dir ./runs \
   "Dense fog covers Sector D3-E4. Bring patient straight to PIER-MEDICAL or divert to COVE-SHELTER?"
+
+# Run via Claude CLI or Gemini CLI
+python3 decision_tree.py --provider claude --two-pass "Compare BRIDGE-NORTH vs. STAGING-WEST transfer."
+python3 decision_tree.py --provider gemini --single-pass "Evaluate winter storm shelter shuttle timing."
 
 # Deep 3-Pass Tree + Export OpenAI messages JSONL for future mlx-lm LoRA fine-tuning
 python3 decision_tree.py \
@@ -143,6 +165,7 @@ python3 decision_tree.py \
 │   ├── styles.css          # Dark dispatch telemetry theme
 │   └── app.js              # Interactive SVG map, callsign linking & live stream UI
 └── docs/
+    ├── cover-gridline.png
     ├── ui-command-center.png
     ├── ui-decision-tree.png
     └── ui-home-care.png
@@ -156,7 +179,7 @@ python3 decision_tree.py \
 python3 -m unittest -v test_decision_tree.py
 ```
 
-All 10 tests run locally against an in-process mock OpenAI SSE server (`ThreadingHTTPServer`) with zero network calls.
+All 13 tests run locally against an in-process mock OpenAI SSE server (`ThreadingHTTPServer`) and temp mock CLI binaries with zero external network calls.
 
 ## License
 

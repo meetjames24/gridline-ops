@@ -33,6 +33,18 @@ def make_handler(state: MockLLMState):
         def log_message(self, format: str, *args) -> None:  # noqa: A002
             return
 
+        def do_GET(self) -> None:  # noqa: N802
+            if self.path.split("?", 1)[0] == "/v1/models":
+                encoded = json.dumps({"object": "list", "data": [{"id": "mock-qwen3"}]}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(encoded)))
+                self.end_headers()
+                self.wfile.write(encoded)
+                return
+            self.send_response(404)
+            self.end_headers()
+
         def do_POST(self) -> None:  # noqa: N802
             if self.path != "/v1/chat/completions":
                 self.send_response(404)
@@ -406,6 +418,125 @@ class DecisionTreeTests(unittest.TestCase):
             sent_prompt = self.state.requests[0]["messages"][-1]["content"]
             self.assertIn("RESCUE-1", sent_prompt)
             self.assertIn("PIER-MEDICAL", sent_prompt)
+        finally:
+            ui_server.shutdown()
+            ui_server.server_close()
+            ui_thread.join(timeout=2)
+
+    def test_claude_cli_client_stream_and_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ok_script = Path(tmp) / "mock-claude"
+            ok_script.write_text(
+                "#!/bin/sh\n"
+                "cat >/dev/null\n"
+                "printf 'ARGS:%s\\n' \"$*\"\n"
+                "printf 'Second chunk\\n'\n",
+                encoding="utf-8",
+            )
+            ok_script.chmod(0o755)
+
+            client = dt.ClaudeCLIClient(model="sonnet", binary_path=str(ok_script))
+            chunks: list[str] = []
+            reply, stats = client.chat_messages_stream(
+                "chat_turn",
+                [
+                    {"role": "system", "content": "SYS_RULE"},
+                    {"role": "user", "content": "Assess RESCUE-1"},
+                ],
+                on_delta=chunks.append,
+            )
+            self.assertTrue(chunks)
+            self.assertIn("--tools", reply)
+            self.assertIn("--no-session-persistence", reply)
+            self.assertIn("--system-prompt SYS_RULE", reply)
+            self.assertIn("--model sonnet", reply)
+            self.assertGreater(stats.completion_tokens, 0)
+
+            fail_script = Path(tmp) / "mock-claude-fail"
+            fail_script.write_text("#!/bin/sh\necho 'auth error' >&2\nexit 1\n", encoding="utf-8")
+            fail_script.chmod(0o755)
+            bad_client = dt.ClaudeCLIClient(binary_path=str(fail_script))
+            with self.assertRaises(RuntimeError) as ctx:
+                bad_client.chat_messages("chat_turn", [{"role": "user", "content": "hi"}])
+            self.assertIn("auth error", str(ctx.exception))
+
+    def test_gemini_cli_client_stream_and_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ok_script = Path(tmp) / "mock-gemini"
+            ok_script.write_text(
+                "#!/bin/sh\n"
+                "STDIN_DATA=$(cat)\n"
+                "printf 'ARGS:%s\\nSTDIN:%s\\n' \"$*\" \"$STDIN_DATA\"\n",
+                encoding="utf-8",
+            )
+            ok_script.chmod(0o755)
+
+            client = dt.GeminiCLIClient(model="gemini-2.5-flash", binary_path=str(ok_script))
+            chunks: list[str] = []
+            reply, _ = client.chat_messages_stream(
+                "chat_turn",
+                [
+                    {"role": "system", "content": "SYS_GEMINI"},
+                    {"role": "user", "content": "Check BRIDGE-NORTH"},
+                ],
+                on_delta=chunks.append,
+            )
+            self.assertTrue(chunks)
+            self.assertIn("--approval-mode plan", reply)
+            self.assertIn("--model gemini-2.5-flash", reply)
+            self.assertIn("SYS_GEMINI", reply)
+            self.assertIn("Check BRIDGE-NORTH", reply)
+
+            fail_script = Path(tmp) / "mock-gemini-fail"
+            fail_script.write_text("#!/bin/sh\necho 'missing GEMINI_API_KEY' >&2\nexit 1\n", encoding="utf-8")
+            fail_script.chmod(0o755)
+            bad_client = dt.GeminiCLIClient(binary_path=str(fail_script))
+            with self.assertRaises(RuntimeError) as ctx:
+                bad_client.chat_messages("chat_turn", [{"role": "user", "content": "hi"}])
+            self.assertIn("GEMINI_API_KEY", str(ctx.exception))
+
+    def test_gridline_api_health_lists_all_three_providers(self) -> None:
+        ui_state = gridline.GridlineState(base_url=self.base_url, default_model="mock-qwen3", api_key="local")
+        ui_server = ThreadingHTTPServer(("127.0.0.1", 0), gridline.make_handler(ui_state))
+        ui_port = ui_server.server_address[1]
+        ui_thread = threading.Thread(target=ui_server.serve_forever, daemon=True)
+        ui_thread.start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{ui_port}/api/health") as r:
+                health = json.loads(r.read().decode("utf-8"))
+                self.assertEqual(r.status, 200)
+                self.assertEqual(health["default_provider"], "local")
+                self.assertIn("providers", health)
+                for pid in ("local", "claude", "gemini"):
+                    self.assertIn(pid, health["providers"])
+                    self.assertIn("models", health["providers"][pid])
+                self.assertTrue(health["providers"]["local"]["available"])
+
+            post_data = json.dumps(
+                {
+                    "mode": "chat",
+                    "provider": "bogus_provider",
+                    "message": "hello",
+                }
+            ).encode("utf-8")
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{ui_port}/api/chat",
+                data=post_data,
+                method="POST",
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req) as r:
+                job_id = json.loads(r.read().decode("utf-8"))["job_id"]
+            job = None
+            for _ in range(30):
+                with urllib.request.urlopen(f"http://127.0.0.1:{ui_port}/api/jobs/{job_id}") as r:
+                    job = json.loads(r.read().decode("utf-8"))
+                    if job["done"]:
+                        break
+                time.sleep(0.05)
+            assert job is not None
+            self.assertTrue(job["done"])
+            self.assertIn("Unsupported provider", job["error"])
         finally:
             ui_server.shutdown()
             ui_server.server_close()

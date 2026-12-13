@@ -47,10 +47,17 @@ SYSTEM_DECISION_CHAT = (
 class GridlineState:
     """Shared configuration, background jobs, and latest tree RunResult."""
 
-    def __init__(self, base_url: str, default_model: str, api_key: str) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        default_model: str,
+        api_key: str,
+        default_provider: str = "local",
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.default_model = default_model
         self.api_key = api_key
+        self.default_provider = default_provider
         self.lock = threading.Lock()
         self.latest_tree_result: dt.RunResult | None = None
         self.jobs: dict[str, dict[str, Any]] = {}
@@ -125,13 +132,42 @@ def make_handler(state: GridlineState) -> type[BaseHTTPRequestHandler]:
 
             if path_only == "/api/health":
                 ok, models, err = query_backend_models(state.base_url, state.api_key)
+                claude_bin = dt.find_cli_binary("claude")
+                gemini_bin = dt.find_cli_binary("gemini")
+                providers = {
+                    "local": {
+                        "available": ok,
+                        "label": "Local LLM (Ollama / llama.cpp)",
+                        "models": models if models else [state.default_model],
+                        "default_model": state.default_model,
+                        "error": err,
+                    },
+                    "claude": {
+                        "available": bool(claude_bin),
+                        "label": "Claude CLI",
+                        "binary": claude_bin or "",
+                        "models": ["default", "sonnet", "opus", "haiku"],
+                        "default_model": "default",
+                        "error": "" if claude_bin else "claude CLI not found on PATH",
+                    },
+                    "gemini": {
+                        "available": bool(gemini_bin),
+                        "label": "Gemini CLI",
+                        "binary": gemini_bin or "",
+                        "models": ["default", "gemini-2.5-pro", "gemini-2.5-flash"],
+                        "default_model": "default",
+                        "error": "" if gemini_bin else "gemini CLI not found on PATH",
+                    },
+                }
                 self._send_json(
                     200,
                     {
                         "ok": ok,
                         "base_url": state.base_url,
                         "default_model": state.default_model,
+                        "default_provider": state.default_provider,
                         "models": models,
+                        "providers": providers,
                         "error": err,
                     },
                 )
@@ -188,18 +224,20 @@ def make_handler(state: GridlineState) -> type[BaseHTTPRequestHandler]:
             map_state = body.get("map_state") if isinstance(body.get("map_state"), dict) else None
             merged_context = _merge_context(context, map_state)
 
-            model = str(body.get("model") or state.default_model).strip() or state.default_model
+            provider = str(body.get("provider") or state.default_provider).strip().lower() or "local"
+            default_for_provider = state.default_model if provider == "local" else "default"
+            model = str(body.get("model") or default_for_provider).strip() or default_for_provider
             no_think = bool(body.get("no_think", True))
             options = max(2, min(6, int(body.get("options") or 3)))
             history = body.get("history") or []
 
             job_id = uuid.uuid4().hex
             if mode == "three_pass":
-                initial_status = f"[1/3] Framing decision and enumerating {options} options..."
+                initial_status = f"[1/3] Framing decision and enumerating {options} options ({provider})..."
             elif mode == "two_pass":
-                initial_status = f"[1/2] Framing and stress-testing {options} options..."
+                initial_status = f"[1/2] Framing and stress-testing {options} options ({provider})..."
             else:
-                initial_status = f"Streaming dispatch assessment ({model})..."
+                initial_status = f"Streaming dispatch assessment ({provider}: {model})..."
 
             with state.lock:
                 state.jobs[job_id] = {
@@ -222,15 +260,16 @@ def make_handler(state: GridlineState) -> type[BaseHTTPRequestHandler]:
                         state.jobs[job_id]["partial_markdown"] += chunk
 
             def _worker() -> None:
-                client = dt.OpenAICompatClient(
-                    base_url=state.base_url,
-                    api_key=state.api_key,
-                    model=model,
-                    max_tokens=2048,
-                    timeout=420.0,
-                    no_think=no_think,
-                )
                 try:
+                    client = dt.create_client(
+                        provider=provider,
+                        base_url=state.base_url,
+                        api_key=state.api_key,
+                        model=model,
+                        max_tokens=2048,
+                        timeout=420.0,
+                        no_think=no_think,
+                    )
                     if mode == "three_pass":
                         result = dt.run_three_pass(
                             client,
@@ -322,6 +361,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="GRIDLINE — Offline Emergency Dispatch & Field Care Decision Web UI."
     )
+    parser.add_argument(
+        "--provider",
+        choices=["local", "claude", "gemini"],
+        default="local",
+        help="Default LLM provider: local, claude, or gemini (default: local).",
+    )
     parser.add_argument("--base-url", default=DEFAULT_OLLAMA_URL, help=f"OpenAI-compatible /v1 URL (default: {DEFAULT_OLLAMA_URL}).")
     parser.add_argument("--model", default=DEFAULT_CHAT_MODEL, help=f"Default model (default: {DEFAULT_CHAT_MODEL}).")
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1).")
@@ -348,10 +393,15 @@ def _bind_server(host: str, preferred_port: int, handler_cls: type[BaseHTTPReque
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    state = GridlineState(base_url=args.base_url, default_model=args.model, api_key=args.api_key)
+    state = GridlineState(
+        base_url=args.base_url,
+        default_model=args.model,
+        api_key=args.api_key,
+        default_provider=args.provider,
+    )
     server = _bind_server(args.host, args.port, make_handler(state))
     bound_port = server.server_address[1]
-    print(f"GRIDLINE listening on http://{args.host}:{bound_port} -> {args.base_url} ({args.model})", flush=True)
+    print(f"GRIDLINE listening on http://{args.host}:{bound_port} -> provider={args.provider} ({args.base_url} / {args.model})", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

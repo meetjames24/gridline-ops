@@ -5,6 +5,7 @@
   const zuluClock = document.getElementById("zuluClock");
   const statusDot = document.getElementById("statusDot");
   const statusText = document.getElementById("statusText");
+  const providerSelect = document.getElementById("providerSelect");
   const modelSelect = document.getElementById("modelSelect");
   const exportBtn = document.getElementById("exportBtn");
   const clearBtn = document.getElementById("clearBtn");
@@ -74,13 +75,21 @@
   let currentMode = "chat";
   let history = [];
   let busy = false;
+  let providerMap = {};
+
+  function getClockSuffix() {
+    const prov = providerSelect ? (providerSelect.value || "local") : "local";
+    if (prov === "claude") return "CLAUDE CLI ENGINE";
+    if (prov === "gemini") return "GEMINI CLI ENGINE";
+    return "OFFLINE PUBLIC SAFETY & FIELD CARE ENGINE";
+  }
 
   function updateClock() {
     const now = new Date();
     const hh = String(now.getUTCHours()).padStart(2, "0");
     const mm = String(now.getUTCMinutes()).padStart(2, "0");
     const ss = String(now.getUTCSeconds()).padStart(2, "0");
-    zuluClock.textContent = `UTC ${hh}:${mm}:${ss}Z \u2022 OFFLINE PUBLIC SAFETY & FIELD CARE ENGINE`;
+    zuluClock.textContent = `UTC ${hh}:${mm}:${ss}Z \u2022 ${getClockSuffix()}`;
   }
   setInterval(updateClock, 1000);
   updateClock();
@@ -772,7 +781,8 @@
     const mode = overrideMode || currentMode;
     if (overrideMode) setMode(overrideMode);
     const context = contextInput.value.trim();
-    const model = modelSelect.value || "qwen3:8b";
+    const provider = providerSelect.value || "local";
+    const model = modelSelect.value || (provider === "local" ? "qwen3:8b" : "default");
     const noThink = noThinkToggle.checked;
     const options = parseInt(optionsSelect.value || "3", 10);
     const mapState = buildMapState();
@@ -783,6 +793,7 @@
     const userHtml = renderMarkdown((context ? `${text}\n\n*Constraints:* ${context}` : text) + mapTag);
     appendMessage("user", userHtml);
 
+    const providerTag = provider === "claude" ? "CLAUDE" : (provider === "gemini" ? "GEMINI" : "LOCAL");
     const modeBadge = mode === "three_pass" ? "3-Pass Tree" : (mode === "two_pass" ? "2-Pass Tree" : "Dispatch Chat");
     const initialMsg = mode === "chat" ? "Streaming dispatch assessment..." : `Executing ${modeBadge}...`;
     busy = true;
@@ -791,7 +802,7 @@
     const loadingCard = appendMessage(
       "assistant",
       `<div class="stream-preview"></div><div class="loading-dots">${initialMsg}</div>`,
-      { badge: `${model} // ${modeBadge}` }
+      { badge: `${providerTag} // ${model} // ${modeBadge}` }
     );
     const streamPreviewEl = loadingCard.querySelector(".stream-preview");
     const loadingEl = loadingCard.querySelector(".loading-dots");
@@ -803,6 +814,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode,
+          provider,
           message: text,
           history,
           context,
@@ -850,7 +862,7 @@
       loadingCard.remove();
       const traceHtml = (mode === "three_pass" || mode === "two_pass") ? buildTraceHtml(data) : "";
       appendMessage("assistant", renderMarkdown(data.markdown), {
-        badge: `${model} // ${modeBadge}`,
+        badge: `${providerTag} // ${model} // ${modeBadge}`,
         traceHtml,
         statsText: data.stats_text || "",
       });
@@ -920,36 +932,89 @@
     }
   });
 
+  function applyProviderSelection(providerId) {
+    const info = providerMap[providerId] || { available: false, models: ["default"], default_model: "default", error: "not configured" };
+    modelSelect.innerHTML = "";
+    const models = Array.isArray(info.models) && info.models.length ? info.models : [info.default_model || "default"];
+    for (const m of models) {
+      const opt = document.createElement("option");
+      opt.value = m;
+      opt.textContent = m;
+      if (m === info.default_model) opt.selected = true;
+      modelSelect.appendChild(opt);
+    }
+
+    const noThinkWrap = noThinkToggle.closest("label");
+    if (noThinkWrap) {
+      noThinkToggle.disabled = providerId !== "local";
+      noThinkWrap.style.opacity = providerId === "local" ? "1" : "0.45";
+    }
+
+    updateProviderStatusPill(providerId, info);
+    updateClock();
+  }
+
+  function updateProviderStatusPill(providerId, info) {
+    const selectedModel = modelSelect.value || info.default_model || "default";
+    if (info && info.available) {
+      statusDot.className = "dot ok";
+      if (providerId === "claude") {
+        statusText.textContent = `CLAUDE CLI // ${selectedModel}`;
+      } else if (providerId === "gemini") {
+        statusText.textContent = `GEMINI CLI // ${selectedModel}`;
+      } else {
+        statusText.textContent = `LOCAL // ${selectedModel}`;
+      }
+    } else {
+      statusDot.className = "dot err";
+      if (providerId === "claude") {
+        statusText.textContent = "CLAUDE CLI MISSING";
+      } else if (providerId === "gemini") {
+        statusText.textContent = "GEMINI CLI MISSING";
+      } else {
+        statusText.textContent = `DISCONNECTED (${(info && info.error) || "check backend"})`;
+      }
+    }
+  }
+
   async function loadHealth() {
     try {
       const resp = await fetch("/api/health");
       const data = await resp.json();
-      modelSelect.innerHTML = "";
-      const models = Array.isArray(data.models) && data.models.length ? data.models : [data.default_model];
-      for (const m of models) {
+      providerMap = data.providers || {
+        local: {
+          available: Boolean(data.ok),
+          label: "Local LLM (Ollama / llama.cpp)",
+          models: Array.isArray(data.models) && data.models.length ? data.models : [data.default_model],
+          default_model: data.default_model,
+          error: data.error || "",
+        },
+      };
+
+      providerSelect.innerHTML = "";
+      for (const pid of ["local", "claude", "gemini"]) {
+        if (!providerMap[pid]) continue;
         const opt = document.createElement("option");
-        opt.value = m;
-        opt.textContent = m;
-        if (m === data.default_model) opt.selected = true;
-        modelSelect.appendChild(opt);
+        opt.value = pid;
+        opt.textContent = providerMap[pid].label || pid;
+        if (pid === (data.default_provider || "local")) opt.selected = true;
+        providerSelect.appendChild(opt);
       }
-      if (data.ok) {
-        statusDot.className = "dot ok";
-        statusText.textContent = `LOCAL // ${modelSelect.value}`;
-      } else {
-        statusDot.className = "dot err";
-        statusText.textContent = `DISCONNECTED (${data.error || "check backend"})`;
-      }
+
+      applyProviderSelection(providerSelect.value || "local");
     } catch (_err) {
       statusDot.className = "dot err";
       statusText.textContent = "SERVER ERROR";
     }
   }
 
+  providerSelect.addEventListener("change", () => {
+    applyProviderSelection(providerSelect.value);
+  });
+
   modelSelect.addEventListener("change", () => {
-    if (statusDot.classList.contains("ok")) {
-      statusText.textContent = `LOCAL // ${modelSelect.value}`;
-    }
+    const pid = providerSelect.value || "local";
+    updateProviderStatusPill(pid, providerMap[pid]);
   });
 
   async function loadMissions() {

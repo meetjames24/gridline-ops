@@ -4,13 +4,18 @@
 from __future__ import annotations
 
 import argparse
+import codecs
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -439,6 +444,290 @@ class OpenAICompatClient:
         )
 
 
+def find_cli_binary(name: str) -> str | None:
+    """Locate a CLI executable on PATH or common macOS Node/Homebrew directories."""
+    found = shutil.which(name)
+    if found:
+        return found
+
+    home = Path.home()
+    candidates: list[Path] = [
+        Path(f"/opt/homebrew/bin/{name}"),
+        Path(f"/usr/local/bin/{name}"),
+        *sorted(home.glob(f".local/node-*/bin/{name}"), reverse=True),
+        *sorted(home.glob(f".nvm/versions/node/*/bin/{name}"), reverse=True),
+    ]
+    for path in candidates:
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    return None
+
+
+def _format_messages_for_cli(messages: list[dict[str, str]]) -> tuple[str, str]:
+    """Split system instructions and conversation text for CLI-based LLM runners."""
+    sys_parts = [str(m["content"]).strip() for m in messages if m.get("role") == "system" and str(m.get("content") or "").strip()]
+    turns = [m for m in messages if m.get("role") != "system" and str(m.get("content") or "").strip()]
+
+    if len(turns) == 1 and turns[0].get("role") == "user":
+        conv_text = str(turns[0]["content"]).strip()
+    else:
+        lines: list[str] = []
+        for turn in turns:
+            role = str(turn.get("role") or "user").upper()
+            lines.append(f"[{role}]\n{str(turn.get('content') or '').strip()}")
+        conv_text = "\n\n".join(lines)
+    return "\n\n".join(sys_parts), conv_text
+
+
+def _run_cli_streaming(
+    stage: str,
+    cmd: list[str],
+    stdin_text: str,
+    timeout: float,
+    on_delta: Callable[[str], None] | None = None,
+) -> tuple[str, CallStats]:
+    """Execute a local CLI LLM runner, streaming stdout chunks and returning CallStats."""
+    t0 = time.perf_counter()
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=False,
+        )
+    except OSError as exc:
+        raise RuntimeError(f"Failed to launch {cmd[0]}: {exc}") from exc
+
+    timed_out = threading.Event()
+
+    def _on_timeout() -> None:
+        timed_out.set()
+        proc.kill()
+
+    timer = threading.Timer(timeout, _on_timeout)
+    timer.start()
+
+    stderr_chunks: list[bytes] = []
+
+    def _drain_stderr() -> None:
+        assert proc.stderr is not None
+        while True:
+            data = proc.stderr.read(4096)
+            if not data:
+                break
+            stderr_chunks.append(data)
+
+    stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+    stderr_thread.start()
+
+    decoded_chunks: list[str] = []
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    try:
+        assert proc.stdin is not None
+        if stdin_text:
+            proc.stdin.write(stdin_text.encode("utf-8"))
+        proc.stdin.close()
+
+        assert proc.stdout is not None
+        fd = proc.stdout.fileno()
+        while True:
+            raw = os.read(fd, 512)
+            if not raw:
+                break
+            piece = decoder.decode(raw, final=False)
+            if piece:
+                decoded_chunks.append(piece)
+                if on_delta is not None:
+                    on_delta(piece)
+        tail = decoder.decode(b"", final=True)
+        if tail:
+            decoded_chunks.append(tail)
+            if on_delta is not None:
+                on_delta(tail)
+        proc.wait()
+    finally:
+        timer.cancel()
+        stderr_thread.join(timeout=2)
+        if proc.stdout is not None:
+            proc.stdout.close()
+        if proc.stderr is not None:
+            proc.stderr.close()
+
+    wall = time.perf_counter() - t0
+    raw_out = "".join(decoded_chunks)
+    err_out = b"".join(stderr_chunks).decode("utf-8", errors="replace").strip()
+
+    if timed_out.is_set():
+        raise RuntimeError(f"{Path(cmd[0]).name} CLI timed out after {int(timeout)}s")
+    if proc.returncode != 0:
+        detail = err_out or raw_out.strip() or f"exited with status {proc.returncode}"
+        raise RuntimeError(f"{Path(cmd[0]).name} CLI error: {detail}")
+
+    cleaned = strip_thinking(raw_out)
+    est_prompt = max(1, len(stdin_text) // 4) if stdin_text else 0
+    est_completion = max(1, len(cleaned) // 4) if cleaned else 0
+    stats = CallStats(
+        stage=stage,
+        wall_seconds=round(wall, 3),
+        prompt_tokens=est_prompt,
+        completion_tokens=est_completion,
+    )
+    return cleaned, stats
+
+
+class ClaudeCLIClient:
+    """Adapter that runs non-interactive `claude -p` as an offline/local-CLI LLM fueler."""
+
+    def __init__(
+        self,
+        model: str = "default",
+        timeout: float = 300.0,
+        binary_path: str | None = None,
+    ) -> None:
+        self.model = model or "default"
+        self.timeout = timeout
+        self.binary_path = binary_path or find_cli_binary("claude")
+        self.base_url = "cli://claude"
+
+    def _build_cmd_and_stdin(self, messages: list[dict[str, str]]) -> tuple[list[str], str]:
+        if not self.binary_path:
+            raise RuntimeError("Claude CLI ('claude') was not found on PATH.")
+        sys_prompt, conv_text = _format_messages_for_cli(messages)
+        cmd = [
+            self.binary_path,
+            "-p",
+            "--tools",
+            "",
+            "--no-session-persistence",
+            "--output-format",
+            "text",
+        ]
+        if sys_prompt:
+            cmd.extend(["--system-prompt", sys_prompt])
+        if self.model not in ("", "default", "local"):
+            cmd.extend(["--model", self.model])
+        return cmd, conv_text
+
+    def chat_messages(
+        self,
+        stage: str,
+        messages: list[dict[str, str]],
+        max_tokens: int | None = None,
+    ) -> tuple[str, CallStats]:
+        cmd, stdin_text = self._build_cmd_and_stdin(messages)
+        return _run_cli_streaming(stage, cmd, stdin_text, self.timeout, on_delta=None)
+
+    def chat_messages_stream(
+        self,
+        stage: str,
+        messages: list[dict[str, str]],
+        on_delta: Callable[[str], None] | None = None,
+        max_tokens: int | None = None,
+    ) -> tuple[str, CallStats]:
+        cmd, stdin_text = self._build_cmd_and_stdin(messages)
+        return _run_cli_streaming(stage, cmd, stdin_text, self.timeout, on_delta=on_delta)
+
+    def chat(self, stage: str, system_prompt: str, user_prompt: str) -> tuple[str, CallStats]:
+        return self.chat_messages(
+            stage,
+            [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        )
+
+
+class GeminiCLIClient:
+    """Adapter that runs non-interactive `gemini -p` as an LLM fueler."""
+
+    def __init__(
+        self,
+        model: str = "default",
+        timeout: float = 300.0,
+        binary_path: str | None = None,
+    ) -> None:
+        self.model = model or "default"
+        self.timeout = timeout
+        self.binary_path = binary_path or find_cli_binary("gemini")
+        self.base_url = "cli://gemini"
+
+    def _build_cmd_and_stdin(self, messages: list[dict[str, str]]) -> tuple[list[str], str]:
+        if not self.binary_path:
+            raise RuntimeError("Gemini CLI ('gemini') was not found on PATH.")
+        sys_prompt, conv_text = _format_messages_for_cli(messages)
+        combined = f"System Instructions:\n{sys_prompt}\n\n{conv_text}" if sys_prompt else conv_text
+        cmd = [
+            self.binary_path,
+            "-p",
+            "Follow the instructions above and respond directly.",
+            "--approval-mode",
+            "plan",
+            "--output-format",
+            "text",
+        ]
+        if self.model not in ("", "default", "local"):
+            cmd.extend(["--model", self.model])
+        return cmd, combined
+
+    def chat_messages(
+        self,
+        stage: str,
+        messages: list[dict[str, str]],
+        max_tokens: int | None = None,
+    ) -> tuple[str, CallStats]:
+        cmd, stdin_text = self._build_cmd_and_stdin(messages)
+        return _run_cli_streaming(stage, cmd, stdin_text, self.timeout, on_delta=None)
+
+    def chat_messages_stream(
+        self,
+        stage: str,
+        messages: list[dict[str, str]],
+        on_delta: Callable[[str], None] | None = None,
+        max_tokens: int | None = None,
+    ) -> tuple[str, CallStats]:
+        cmd, stdin_text = self._build_cmd_and_stdin(messages)
+        return _run_cli_streaming(stage, cmd, stdin_text, self.timeout, on_delta=on_delta)
+
+    def chat(self, stage: str, system_prompt: str, user_prompt: str) -> tuple[str, CallStats]:
+        return self.chat_messages(
+            stage,
+            [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        )
+
+
+def create_client(
+    provider: str = "local",
+    model: str = DEFAULT_MODEL,
+    base_url: str = DEFAULT_BASE_URL,
+    api_key: str = DEFAULT_API_KEY,
+    temperature: float = 0.4,
+    max_tokens: int = 2048,
+    timeout: float = 300.0,
+    no_think: bool = False,
+) -> OpenAICompatClient | ClaudeCLIClient | GeminiCLIClient:
+    """Instantiate the selected LLM provider client (local OpenAI-compat, Claude CLI, or Gemini CLI)."""
+    normalized = (provider or "local").strip().lower()
+    if normalized == "claude":
+        return ClaudeCLIClient(model=model or "default", timeout=timeout)
+    if normalized == "gemini":
+        return GeminiCLIClient(model=model or "default", timeout=timeout)
+    if normalized == "local":
+        return OpenAICompatClient(
+            base_url=base_url,
+            api_key=api_key,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout=timeout,
+            no_think=no_think,
+        )
+    raise RuntimeError(f"Unsupported provider '{provider}'. Choose from: local, claude, gemini.")
+
+
 def _format_scenario_block(scenario: str, context: str) -> str:
     if context.strip():
         return f"Scenario:\n{scenario.strip()}\n\nConstraints & Context:\n{context.strip()}"
@@ -864,6 +1153,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run a fast 2-pass pipeline (combined framing/pre-mortems + synthesis).",
     )
     parser.add_argument(
+        "--provider",
+        choices=["local", "claude", "gemini"],
+        default="local",
+        help="LLM backend provider: local (Ollama/llama.cpp), claude (Claude CLI), or gemini (Gemini CLI).",
+    )
+    parser.add_argument(
+        "--no-think",
+        action="store_true",
+        help="Disable hidden reasoning tokens on compatible local servers (e.g. Ollama Qwen 3).",
+    )
+    parser.add_argument(
         "--base-url",
         default=DEFAULT_BASE_URL,
         help=f"OpenAI-compatible /v1 base URL (default: {DEFAULT_BASE_URL}).",
@@ -904,13 +1204,18 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("A non-empty scenario is required (pass positional text, --file, or stdin).")
 
     num_options = max(2, min(6, args.options))
-    client = OpenAICompatClient(
+    model_name = args.model
+    if args.provider in ("claude", "gemini") and model_name == DEFAULT_MODEL:
+        model_name = "default"
+    client = create_client(
+        provider=args.provider,
         base_url=args.base_url,
         api_key=args.api_key,
-        model=args.model,
+        model=model_name,
         temperature=args.temperature,
         max_tokens=args.max_tokens,
         timeout=args.timeout,
+        no_think=args.no_think,
     )
 
     try:
