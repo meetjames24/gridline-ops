@@ -1,3 +1,5 @@
+![GRIDLINE — Offline Decision Workbench](docs/cover-gridline.png)
+
 # GRIDLINE // Field Dispatch & Incident Workbench
 
 **Offline, zero-dependency local LLM decision-tree workbench, structured risk pre-mortem engine, and interactive dispatch map for maritime rescue, fire departments, EMS/ambulances, police, social workers, and home-care field teams.**
