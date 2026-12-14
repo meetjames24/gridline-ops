@@ -332,11 +332,19 @@ class DecisionTreeTests(unittest.TestCase):
         self.assertIn("## 3. Branching Decision Tree", result.final_markdown)
 
     def test_missions_presets_and_map_picture(self) -> None:
-        self.assertEqual(len(missions.MISSIONS), 4)
+        self.assertEqual(len(missions.MISSIONS), 5)
         for m in missions.MISSIONS:
             self.assertTrue(m["markers"], msg=f"{m['id']} missing markers")
             self.assertTrue(m["hazards"], msg=f"{m['id']} missing hazards")
             self.assertTrue(m["routes"], msg=f"{m['id']} missing routes")
+
+        iw = missions.get_mission("maritime_iw_osint")
+        assert iw is not None
+        iw_picture = missions.format_map_picture({"mission_id": "maritime_iw_osint"})
+        self.assertIn("PATROL-7", iw_picture)
+        self.assertIn("CABLE-NOC", iw_picture)
+        self.assertIn("CORRIDOR-GATE", iw_picture)
+        self.assertIn("AIS-DARK TRACK", iw_picture)
 
         sar = missions.get_mission("maritime_sar")
         assert sar is not None
@@ -373,7 +381,7 @@ class DecisionTreeTests(unittest.TestCase):
 
             with urllib.request.urlopen(f"http://127.0.0.1:{ui_port}/api/missions") as r:
                 m_payload = json.loads(r.read().decode("utf-8"))
-                self.assertEqual(len(m_payload["missions"]), 4)
+                self.assertEqual(len(m_payload["missions"]), 5)
 
             sar = missions.get_mission("maritime_sar")
             assert sar is not None

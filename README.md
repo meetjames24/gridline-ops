@@ -43,6 +43,60 @@ Coordinate visiting nurses, social-worker wellness checks, and accessible shuttl
 
 ---
 
+## Intelligence Agencies & Air-Gapped Analytical Workflows (`INC // MARITIME I&W ANALYSIS`)
+
+Defense, maritime domain awareness, and national-security intelligence teams often need structured analysis over sensitive open-source (OSINT) correlations, coastal sensor tracks, and watch-desk briefs in **air-gapped or zero-egress environments** where sending data to external clouds is prohibited. Running **GRIDLINE** offline on local hardware ensures raw incident context never leaves the room, while forcing small local models through **Structured Analytic Techniques (SATs)**—so analysts avoid confirmation bias and premature anchoring on the first plausible explanation.
+
+> **Analytical Scope:** Decision support for analytical training, OSINT triage, and tabletop wargaming. Not validated for live operations. Humans decide.
+
+### How a Scenario Plays Out (`INC // MARITIME I&W ANALYSIS`)
+
+Suppose coastal watch officers flag an unidentified bulk carrier loitering at 2 knots above a subsea fiber-optic cable corridor shortly after its AIS transponder drops offline:
+
+1. **Air-Gapped Map Sync (`A1–H6`):** With **Attach Map** enabled, GRIDLINE serializes every asset, protection boundary, and anomaly on the grid straight into the local model context—zero external network traffic:
+   ```text
+   LIVE DISPATCH MAP PICTURE (INC // MARITIME I&W ANALYSIS | COASTAL CORRIDOR 06 // SUBSEA TRUNK | Window: T-01:30:00):
+   - [UNIT] PATROL-7 (Coast Guard Maritime Patrol) @ Grid C4 — ON STATION // 18 NM WEST
+   - [UNIT] RADAR-OPS (Coastal Radar & AIS Watch Desk) @ Grid D2 — TRACKING // B2 SIGNAL
+   - [UNIT] CABLE-NOC (Subsea Telecom Network Operations) @ Grid C2 — MONITORING // NO FAULT
+   - [STATION] CABLE-LANDING (Coastal Fiber Landing Station) @ Grid B3 — NOMINAL // 40% CAPACITY
+   - [STATION] PORT-AUTH (Port Authority Harbor Master) @ Grid B2 — OPEN // VHF WATCH
+   - [CHECKPOINT] CORRIDOR-GATE (3 nm Cable Protection Zone Boundary) @ Grid E4 — MONITORED // I&W GATE
+   Active Hazard Zones:
+   - AIS-DARK TRACK centered @ Grid F4: Bulk carrier AIS signal went silent 35m ago; coastal radar shows 2-kt loiter near subsea trunk.
+   - RAIN SQUALL centered @ Grid G3: Heavy convective rain band degrading coastal X-band radar clarity and optical verification.
+   ```
+
+2. **Pass 1 — Competing Hypotheses & Source-Confidence Grading:** Instead of jumping straight to "sabotage" or "harmless drift," Pass 1 separates three competing hypotheses, grades incoming reporting using NATO Admiralty style (`A1–F6`), and surfaces collection gaps:
+   - **H1 (Mechanical / Weather Drift):** Propulsion issue or storm avoidance while transiting coastal waters; transponder outage coincides with electrical fault.
+   - **H2 (Commercial Anchoring / Fishing Error):** Crew dropped anchor or slowed near charted fairway without checking subsea cable advisories.
+   - **H3 (Deliberate Anchor Drag / Infrastructure Interference):** Intentional low-speed pass over `CABLE-LANDING` trunk while masked by `RAIN SQUALL` (`G3`).
+   - **Source Grading & Collection Gaps:** `CABLE-NOC` optical telemetry (`A1` — confirmed, zero attenuation), `RADAR-OPS` X-band return (`B2` — reliable radar, degraded confidence in `G3` squall), AIS dropout (`C3` — unverified cause). Key gap: no visual confirmation of anchor chain deployment or VHF Channel 16 response yet, and next commercial SAR satellite pass is 55 minutes away.
+
+3. **Pass 2 / Deep Pass 3 — Escalation & False-Alarm Pre-Mortems:** GRIDLINE runs separate pre-mortem stress tests on response postures—balancing **missed-indication risk** (cable damage before confirmation) against **false-alarm / premature escalation risk** (unnecessary telecom disruption or wasted patrol diversion):
+   - `OPT-1` **Passive Sensor Collection + Port Manifest Cross-Check** (`RADAR-OPS` + `PORT-AUTH`)
+   - `OPT-2` **Dispatch `PATROL-7` past `CORRIDOR-GATE` for Routine VHF Hail & Visual Check**
+   - `OPT-3` **Preventive `CABLE-NOC` Traffic Reroute + `PORT-AUTH` Mariner Safety Broadcast**
+
+4. **Example Synthesized Decision Output (Matrix + I&W Branching Rules):**
+
+| Option | Expected Upside | Worst-Case Downside | Reversibility | Key Indicator |
+| :--- | :--- | :--- | :--- | :--- |
+| **OPT-1: Passive Collection** | Zero escalation or network latency (+14ms avoided); builds SAR/radar evidentiary trail | If **H3** is active, trunk suffers physical anchor strike before next SAR pass | High | `RADAR-OPS` speed/heading delta over next 15m |
+| **OPT-2: `PATROL-7` VHF & Visual** | Direct Channel 16 verification and visual anchor check within 22m (`CORRIDOR-GATE` -> `F4`) | Commits Coast Guard cutter into `RAIN SQUALL` fringe (`G3`) on what may be **H1** | Medium | VHF response & deck lights visible at `E4` |
+| **OPT-3: Preventive Reroute** | Shields critical regional telecom traffic immediately before any optical fault occurs | Adds 14ms regional latency and alerts nearby commercial traffic unnecessarily | High (10m switchback) | Any optical attenuation or jitter at `CABLE-LANDING` |
+
+**Indications & Warning (I&W) Contingency Branches:**
+- `IF PORT-AUTH confirms no matching distress log AND AIS-DARK TRACK holds < 3 kt directly over subsea trunk at T+15m -> Advance PATROL-7 past CORRIDOR-GATE (E4) for routine VHF Channel 16 hail and visual check.`
+- `IF CABLE-LANDING telemetry shows >= 0.5 dB optical attenuation OR sudden polarization shift -> Trigger OPT-3 immediate traffic shift at CABLE-NOC to southern redundant trunk.`
+- `IF AIS-DARK TRACK responds on VHF Channel 16 with verified mechanical fault AND drifts clear east of F4 -> Downgrade to H1, escort clear of corridor, and log incident report.`
+- `IF RAIN SQUALL (G3) drops coastal radar lock before PATROL-7 reaches CORRIDOR-GATE -> Cue commercial SAR pass + issue PORT-AUTH automated marine safety advisory.`
+
+**Single Highest-Value Collection Question:**
+> Does `PORT-AUTH` hold the vessel's last port-call manifest and tug log for the MMSI active 35 minutes prior to the `AIS-DARK TRACK` dropout, and can `PATROL-7` raise them cleanly on VHF Channel 16 before crossing `CORRIDOR-GATE`?
+
+---
+
 ## Architecture
 
 ```mermaid
@@ -62,11 +116,12 @@ flowchart LR
   - Plotted **field units** (pulsing beacons + heading vectors), **stations/shelters**, **checkpoints**, **hatched hazard zones** (fog banks, squalls, road closures, black ice, smoke plumes), and **primary/fallback routes** across grid `A1`–`H6`.
   - **Layer toggles** (`Routes`, `Hazards`, `Grid`, `Labels`) and **Drop Marker** tools (`+ Unit`, `+ Checkpoint`, `+ Hazard`) that compute grid coordinates on click and feed straight into the next LLM pass.
   - **Unit Inspector & Roster:** Click any unit on the map, in the roster, or inside an LLM reply to inspect its status and run a targeted safety assessment.
-- **4 Built-In Public Safety & Field Care Scenarios (`missions.py`):**
+- **5 Built-In Tabletop Scenarios (`missions.py`):**
   - `INC // MARITIME RESCUE` — Harbor patrol & Coast Guard SAR under fog and approaching squall lines
   - `INC // FIRE, EMS & POLICE` — Joint ambulance, fire suppression, and police traffic detour around a bridge closure
   - `INC // HOME CARE & SOCIAL WORK` — Home health nurses, social workers, and wheelchair shuttle routing during a storm outage
   - `INC // WILDFIRE & EVACUATION` — Fire, police traffic control, and social-service assisted-living evacuation
+  - `INC // MARITIME I&W ANALYSIS` — Air-gapped maritime domain awareness, OSINT source grading, and subsea cable I&W tabletop assessment
 - **3 Reasoning Modes (`decision_tree.py`):**
   - **Dispatch Chat:** Live token-streamed multi-turn decision sounding board.
   - **Fast 2-Pass Tree (`--two-pass`):** Framing + safety/risk notes in Pass 1, streamed 5-section decision tree in Pass 2 (~2.5× faster than 3-Pass).
@@ -158,7 +213,7 @@ python3 decision_tree.py \
 .
 ├── gridline.py             # Main stdlib web server, static host & async job API
 ├── decision_tree.py        # Multi-pass reasoning engine, SSE streaming & CLI
-├── missions.py             # 4 public-safety & field-care presets + map serializer
+├── missions.py             # 5 public-safety, field-care & analytical presets + map serializer
 ├── decision_chat.py        # Backwards-compatible entrypoint -> gridline.main()
 ├── serve.sh                # Apple Silicon Metal launcher for llama.cpp
 ├── test_decision_tree.py   # Mock OpenAI + HTTP server unit/integration test suite

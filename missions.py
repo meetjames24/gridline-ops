@@ -1,4 +1,4 @@
-"""Public safety, emergency dispatch, and field-care scenario presets and map formatter for GRIDLINE."""
+"""Public safety, emergency dispatch, field-care, and analytical tabletop presets and map formatter for GRIDLINE."""
 
 from __future__ import annotations
 
@@ -547,6 +547,148 @@ MISSIONS: list[dict[str, Any]] = [
                 "x": 310,
                 "y": 230,
                 "detail": "If visibility drops below 30m here, halt bus departure and shelter in sprinkler wing.",
+            },
+        ],
+    },
+    {
+        "id": "maritime_iw_osint",
+        "code": "INC // MARITIME I&W ANALYSIS",
+        "title": "Subsea Cable Corridor & AIS Anomaly Assessment (Tabletop)",
+        "priority_level": "HIGH",
+        "window": "T-01:30:00",
+        "sector": "COASTAL CORRIDOR 06 // SUBSEA TRUNK",
+        "brief": (
+            "Coastal radar detected an unidentified bulk carrier drifting at 2 knots inside the subsea "
+            "fiber cable protection zone 35 minutes after its AIS transponder went silent. Analysts must "
+            "weigh competing hypotheses (mechanical drift, weather sheltering, or anchor drag) before recommending action."
+        ),
+        "default_prompt": (
+            "An AIS-DARK TRACK has slowed to 2 knots over the subsea fiber trunk in Grid F4 while a RAIN SQUALL "
+            "degrades coastal radar returns from RADAR-OPS. Compare three competing hypotheses (equipment fault/"
+            "weather drift, commercial fishing/anchoring error, or deliberate anchor drag), grade source confidence "
+            "(A1-F6), and map out whether to maintain passive sensor collection, dispatch PATROL-7 past CORRIDOR-GATE "
+            "for a VHF hail and visual check, or trigger a preventive traffic shift with CABLE-NOC and PORT-AUTH."
+        ),
+        "default_context": (
+            "Air-gapped maritime domain awareness & OSINT tabletop drill; CABLE-NOC currently reports zero optical "
+            "attenuation at CABLE-LANDING; commercial satellite SAR pass due in 55 minutes; VHF Channel 16 clear; "
+            "preventive telecom reroute adds 14ms latency for regional customers."
+        ),
+        "terrain": [
+            {
+                "kind": "water",
+                "d": "M 0,185 C 160,170 290,210 420,165 C 530,130 620,145 720,125 L 720,460 L 0,460 Z",
+                "label": "OFFSHORE CABLE CORRIDOR",
+                "lx": 475,
+                "ly": 438,
+            },
+            {
+                "kind": "ridge",
+                "d": "M 140,175 Q 275,235 430,295 T 670,355",
+                "label": "SUBSEA FIBER TRUNK",
+                "lx": 445,
+                "ly": 322,
+            },
+            {
+                "kind": "road",
+                "d": "M 95,110 L 140,175 L 320,115",
+            },
+        ],
+        "routes": [
+            {
+                "id": "RTE-PRIMARY",
+                "name": "Coast Guard VHF & Visual Check",
+                "kind": "primary",
+                "points": [[215, 285], [370, 275], [455, 295]],
+            },
+            {
+                "id": "RTE-FALLBACK",
+                "name": "Stand-Off Sensor & Cable Reroute",
+                "kind": "fallback",
+                "points": [[215, 285], [275, 235], [140, 175]],
+            },
+        ],
+        "hazards": [
+            {
+                "id": "HAZ-AIS-DARK",
+                "label": "AIS-DARK TRACK",
+                "x": 455,
+                "y": 295,
+                "r": 60,
+                "detail": "Bulk carrier AIS signal went silent 35m ago; coastal radar shows 2-kt loiter near subsea trunk.",
+            },
+            {
+                "id": "HAZ-SQUALL",
+                "label": "RAIN SQUALL",
+                "x": 575,
+                "y": 205,
+                "r": 54,
+                "detail": "Heavy convective rain band degrading coastal X-band radar clarity and optical verification.",
+            },
+        ],
+        "markers": [
+            {
+                "id": "PATROL-7",
+                "kind": "unit",
+                "callsign": "PATROL-7",
+                "role": "Coast Guard Maritime Patrol",
+                "status": "ON STATION // 18 NM WEST",
+                "x": 215,
+                "y": 285,
+                "heading": 70,
+                "detail": "Patrol cutter able to reach CORRIDOR-GATE in 22m for VHF hail and visual hull/anchor inspection.",
+            },
+            {
+                "id": "RADAR-OPS",
+                "kind": "unit",
+                "callsign": "RADAR-OPS",
+                "role": "Coastal Radar & AIS Watch Desk",
+                "status": "TRACKING // B2 SIGNAL",
+                "x": 320,
+                "y": 115,
+                "heading": 150,
+                "detail": "Shore X-band radar plus open-source AIS feed; tracking slow drift inside Grid F4.",
+            },
+            {
+                "id": "CABLE-NOC",
+                "kind": "unit",
+                "callsign": "CABLE-NOC",
+                "role": "Subsea Telecom Network Operations",
+                "status": "MONITORING // NO FAULT",
+                "x": 185,
+                "y": 110,
+                "heading": 135,
+                "detail": "Can preemptively shift priority traffic to southern redundant trunk in 10m if risk escalates.",
+            },
+            {
+                "id": "CABLE-LANDING",
+                "kind": "station",
+                "callsign": "CABLE-LANDING",
+                "role": "Coastal Fiber Landing Station",
+                "status": "NOMINAL // 40% CAPACITY",
+                "x": 140,
+                "y": 175,
+                "detail": "Shore termination for subsea fiber trunk; optical line telemetry currently clean.",
+            },
+            {
+                "id": "PORT-AUTH",
+                "kind": "station",
+                "callsign": "PORT-AUTH",
+                "role": "Port Authority Harbor Master",
+                "status": "OPEN // VHF WATCH",
+                "x": 95,
+                "y": 110,
+                "detail": "Holds regional vessel manifests, tug logs, and mariner safety broadcast authority.",
+            },
+            {
+                "id": "CORRIDOR-GATE",
+                "kind": "checkpoint",
+                "callsign": "CORRIDOR-GATE",
+                "role": "3 nm Cable Protection Zone Boundary",
+                "status": "MONITORED // I&W GATE",
+                "x": 370,
+                "y": 275,
+                "detail": "Indications & Warning decision line: cross for VHF/visual verification if loiter persists past T+20m.",
             },
         ],
     },
