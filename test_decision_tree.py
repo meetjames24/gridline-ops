@@ -59,8 +59,8 @@ def make_handler(state: MockLLMState):
                 state.requests.append(payload)
                 call_idx = len(state.requests)
 
-            system_msg = payload["messages"][0]["content"]
-            user_msg = payload["messages"][1]["content"]
+            system_msg = next((m["content"] for m in payload["messages"] if m.get("role") == "system"), "")
+            user_msg = payload["messages"][-1]["content"]
 
             if state.mode == "prose_fallback" and "Return ONLY valid JSON" in system_msg:
                 content = (
@@ -549,6 +549,329 @@ class DecisionTreeTests(unittest.TestCase):
             ui_server.shutdown()
             ui_server.server_close()
             ui_thread.join(timeout=2)
+
+    def test_prompt_profiles_and_raw_unconstrained_override(self) -> None:
+        client = dt.OpenAICompatClient(base_url=self.base_url)
+
+        # 1. Critical Analyst 2-pass uses premise-challenging instructions instead of dispatch safety prompt.
+        crit_res = dt.run_two_pass(
+            client,
+            scenario="Review our launch article draft.",
+            num_options=2,
+            quiet=True,
+            profile="critical_analyst",
+        )
+        self.assertEqual(crit_res.profile, "critical_analyst")
+        first_sys = self.state.requests[0]["messages"][0]["content"]
+        first_user = self.state.requests[0]["messages"][1]["content"]
+        self.assertIn("[hypothesis]", first_sys)
+        self.assertIn("Premise & Constraint Audit", first_user)
+
+        # 2. Raw single-pass omits the system message completely and exports clean 2-turn JSONL.
+        self.state.requests.clear()
+        raw_res = dt.run_single_pass(
+            client,
+            scenario="Give me a blunt take with zero wrapper.",
+            quiet=True,
+            profile="raw",
+        )
+        self.assertEqual(len(self.state.requests), 1)
+        sent_msgs = self.state.requests[0]["messages"]
+        self.assertEqual([m["role"] for m in sent_msgs], ["user"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            jsonl_path = Path(tmp) / "raw_train.jsonl"
+            dt.append_training_jsonl(raw_res, jsonl_path)
+            exported = json.loads(jsonl_path.read_text(encoding="utf-8").strip())
+            self.assertEqual([m["role"] for m in exported["messages"]], ["user", "assistant"])
+
+    def test_gridline_api_profiles_and_custom_system_prompt(self) -> None:
+        ui_state = gridline.GridlineState(base_url=self.base_url, default_model="mock-qwen3", api_key="local")
+        ui_server = ThreadingHTTPServer(("127.0.0.1", 0), gridline.make_handler(ui_state))
+        ui_port = ui_server.server_address[1]
+        ui_thread = threading.Thread(target=ui_server.serve_forever, daemon=True)
+        ui_thread.start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{ui_port}/api/health") as r:
+                health = json.loads(r.read().decode("utf-8"))
+                self.assertEqual(health["default_profile"], "critical_analyst")
+                profile_ids = [p["id"] for p in health["profiles"]]
+                self.assertEqual(
+                    profile_ids,
+                    ["critical_analyst", "constraint_breaker", "dispatch", "raw"],
+                )
+
+            # Empty system_prompt override strips system role completely in chat mode.
+            self.state.requests.clear()
+            post_data = json.dumps(
+                {
+                    "mode": "chat",
+                    "profile": "critical_analyst",
+                    "system_prompt": "",
+                    "no_think": False,
+                    "message": "Evaluate this pricing model with zero hidden prompt.",
+                }
+            ).encode("utf-8")
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{ui_port}/api/chat",
+                data=post_data,
+                method="POST",
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req) as r:
+                job_id = json.loads(r.read().decode("utf-8"))["job_id"]
+
+            job = None
+            for _ in range(30):
+                with urllib.request.urlopen(f"http://127.0.0.1:{ui_port}/api/jobs/{job_id}") as r:
+                    job = json.loads(r.read().decode("utf-8"))
+                    if job["done"]:
+                        break
+                time.sleep(0.05)
+            assert job is not None
+            self.assertTrue(job["done"])
+            self.assertIsNone(job["error"])
+            sent_req = self.state.requests[0]
+            self.assertEqual([m["role"] for m in sent_req["messages"]], ["user"])
+            self.assertNotIn("reasoning_effort", sent_req)
+
+            # Custom non-empty system_prompt override replaces default persona.
+            self.state.requests.clear()
+            post_data_custom = json.dumps(
+                {
+                    "mode": "chat",
+                    "profile": "critical_analyst",
+                    "system_prompt": "CUSTOM_PERSONA_XYZ: Be ruthless about unit economics.",
+                    "message": "Check margins.",
+                }
+            ).encode("utf-8")
+            req2 = urllib.request.Request(
+                f"http://127.0.0.1:{ui_port}/api/chat",
+                data=post_data_custom,
+                method="POST",
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req2) as r:
+                job_id2 = json.loads(r.read().decode("utf-8"))["job_id"]
+            for _ in range(30):
+                with urllib.request.urlopen(f"http://127.0.0.1:{ui_port}/api/jobs/{job_id2}") as r:
+                    job2 = json.loads(r.read().decode("utf-8"))
+                    if job2["done"]:
+                        break
+                time.sleep(0.05)
+            self.assertEqual(
+                self.state.requests[0]["messages"][0]["content"],
+                "CUSTOM_PERSONA_XYZ: Be ruthless about unit economics.",
+            )
+        finally:
+            ui_server.shutdown()
+            ui_server.server_close()
+            ui_thread.join(timeout=2)
+
+    def test_thinking_capture_and_parallel_three_pass(self) -> None:
+        visible, thought = dt.extract_thinking("<think>Verify premise 1.</think>\nFinal recommendation.")
+        self.assertEqual(visible, "Final recommendation.")
+        self.assertEqual(thought, "Verify premise 1.")
+
+        client = dt.OpenAICompatClient(base_url=self.base_url)
+        res = dt.run_three_pass(
+            client,
+            scenario="Evaluate three supplier bids concurrently.",
+            num_options=3,
+            quiet=True,
+            parallel_premortems=True,
+        )
+        self.assertEqual([pm.option_id for pm in res.premortems], ["OPT-1", "OPT-2", "OPT-3"])
+        self.assertIn("Evaluating options carefully...", res.combined_thinking())
+
+    def test_file_attachments_and_single_pass_http_endpoint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ui_state = gridline.GridlineState(
+                base_url=self.base_url,
+                default_model="mock-qwen3",
+                api_key="local",
+                export_path=tmp_path / "train.jsonl",
+                workspace_dir=tmp_path / "ws",
+            )
+            ui_server = ThreadingHTTPServer(("127.0.0.1", 0), gridline.make_handler(ui_state))
+            ui_port = ui_server.server_address[1]
+            ui_thread = threading.Thread(target=ui_server.serve_forever, daemon=True)
+            ui_thread.start()
+            try:
+                post_data = json.dumps(
+                    {
+                        "mode": "single_pass",
+                        "profile": "critical_analyst",
+                        "message": "Audit the attached churn CSV and draft.",
+                        "attachments": [
+                            {"name": "metrics.csv", "content": "cohort,churn\nQ1,0.04\nQ2,0.09\n"},
+                            {"name": "draft.md", "content": "# Launch Plan\nShip offline first."},
+                        ],
+                    }
+                ).encode("utf-8")
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{ui_port}/api/chat",
+                    data=post_data,
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(req) as r:
+                    job_id = json.loads(r.read().decode("utf-8"))["job_id"]
+
+                job = None
+                for _ in range(30):
+                    with urllib.request.urlopen(f"http://127.0.0.1:{ui_port}/api/jobs/{job_id}") as r:
+                        job = json.loads(r.read().decode("utf-8"))
+                        if job["done"]:
+                            break
+                    time.sleep(0.05)
+                assert job is not None
+                self.assertTrue(job["done"])
+                self.assertEqual(job["result"]["mode"], "single_pass")
+                sent_user = self.state.requests[-1]["messages"][-1]["content"]
+                self.assertIn("ATTACHED DOCUMENT [metrics.csv] (CSV: 3 rows; columns: cohort, churn)", sent_user)
+                self.assertIn("ATTACHED DOCUMENT [draft.md]", sent_user)
+            finally:
+                ui_server.shutdown()
+                ui_server.server_close()
+                ui_thread.join(timeout=2)
+
+    def test_gold_dataset_sessions_and_custom_presets_api(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            export_file = tmp_path / "dataset" / "train.jsonl"
+            ws_dir = tmp_path / "workspaces"
+            ui_state = gridline.GridlineState(
+                base_url=self.base_url,
+                default_model="mock-qwen3",
+                api_key="local",
+                export_path=export_file,
+                workspace_dir=ws_dir,
+            )
+            ui_server = ThreadingHTTPServer(("127.0.0.1", 0), gridline.make_handler(ui_state))
+            ui_port = ui_server.server_address[1]
+            ui_thread = threading.Thread(target=ui_server.serve_forever, daemon=True)
+            ui_thread.start()
+            base = f"http://127.0.0.1:{ui_port}"
+            try:
+                # 1. Save Gold Pair
+                gold_req = urllib.request.Request(
+                    f"{base}/api/dataset/gold",
+                    data=json.dumps(
+                        {
+                            "system_prompt": "Be blunt.",
+                            "user_prompt": "Review this launch post.",
+                            "assistant_markdown": "## Fix before posting\n- Fix status pill contradiction.",
+                        }
+                    ).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(gold_req) as r:
+                    gold_res = json.loads(r.read().decode("utf-8"))
+                    self.assertTrue(gold_res["ok"])
+                    self.assertEqual(gold_res["dataset_rows"], 1)
+
+                # 2. Save, List, Load, and Delete Session
+                sess_req = urllib.request.Request(
+                    f"{base}/api/sessions",
+                    data=json.dumps(
+                        {
+                            "title": "Article Critique Session",
+                            "profile": "critical_analyst",
+                            "mission_id": "__freeform__",
+                            "history": [
+                                {"role": "user", "content": "Draft v1"},
+                                {"role": "assistant", "content": "Critique v1"},
+                            ],
+                        }
+                    ).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(sess_req) as r:
+                    saved_sess = json.loads(r.read().decode("utf-8"))["session"]
+                    sid = saved_sess["id"]
+                    self.assertEqual(saved_sess["turn_count"], 1)
+
+                with urllib.request.urlopen(f"{base}/api/sessions") as r:
+                    listed = json.loads(r.read().decode("utf-8"))["sessions"]
+                    self.assertEqual(len(listed), 1)
+
+                with urllib.request.urlopen(f"{base}/api/sessions/{sid}") as r:
+                    loaded = json.loads(r.read().decode("utf-8"))["session"]
+                    self.assertEqual(loaded["title"], "Article Critique Session")
+
+                del_sess_req = urllib.request.Request(f"{base}/api/sessions/{sid}", method="DELETE")
+                with urllib.request.urlopen(del_sess_req) as r:
+                    self.assertEqual(r.status, 200)
+
+                # 3. Save & Delete Custom Scenario Preset
+                preset_req = urllib.request.Request(
+                    f"{base}/api/missions/custom",
+                    data=json.dumps(
+                        {
+                            "code": "CUSTOM // DRILL",
+                            "title": "Hospital Surge Tabletop",
+                            "markers": [{"id": "UNIT-X1", "callsign": "UNIT-X1", "kind": "unit", "x": 200, "y": 200}],
+                            "hazards": [],
+                        }
+                    ).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(preset_req) as r:
+                    saved_preset = json.loads(r.read().decode("utf-8"))["mission"]
+                    mid = saved_preset["id"]
+                    self.assertTrue(saved_preset["custom"])
+
+                with urllib.request.urlopen(f"{base}/api/missions") as r:
+                    all_m = json.loads(r.read().decode("utf-8"))["missions"]
+                    self.assertEqual(len(all_m), 6)
+
+                del_preset_req = urllib.request.Request(f"{base}/api/missions/custom/{mid}", method="DELETE")
+                with urllib.request.urlopen(del_preset_req) as r:
+                    self.assertEqual(r.status, 200)
+
+                with urllib.request.urlopen(f"{base}/api/missions") as r:
+                    all_m2 = json.loads(r.read().decode("utf-8"))["missions"]
+                    self.assertEqual(len(all_m2), 5)
+            finally:
+                ui_server.shutdown()
+                ui_server.server_close()
+                ui_thread.join(timeout=2)
+
+    def test_mlx_finetune_dataset_preparation(self) -> None:
+        mlx_script = Path(__file__).resolve().parent / "finetune" / "finetune_mlx.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src = tmp_path / "train.jsonl"
+            out_dir = tmp_path / "mlx"
+            for i in range(5):
+                dt.append_gold_jsonl(src, f"Prompt {i}", f"Gold critique {i}", "Direct critic.")
+            # Append duplicate of row 0 to confirm deduplication.
+            dt.append_gold_jsonl(src, "Prompt 0", "Gold critique 0", "Direct critic.")
+
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(mlx_script),
+                    "--source",
+                    str(src),
+                    "--out-dir",
+                    str(out_dir),
+                    "--prepare-only",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            train_lines = (out_dir / "train.jsonl").read_text(encoding="utf-8").strip().splitlines()
+            valid_lines = (out_dir / "valid.jsonl").read_text(encoding="utf-8").strip().splitlines()
+            self.assertEqual(len(train_lines) + len(valid_lines), 5)
+            self.assertGreaterEqual(len(valid_lines), 1)
 
 
 if __name__ == "__main__":

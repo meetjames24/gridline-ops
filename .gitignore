@@ -7,3 +7,5 @@ dataset/
 *.gguf
 .venv/
 venv/
+workspaces/
+adapters/

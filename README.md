@@ -95,6 +95,35 @@ Suppose coastal watch officers flag an unidentified bulk carrier loitering at 2 
 **Single Highest-Value Collection Question:**
 > Does `PORT-AUTH` hold the vessel's last port-call manifest and tug log for the MMSI active 35 minutes prior to the `AIS-DARK TRACK` dropout, and can `PATROL-7` raise them cleanly on VHF Channel 16 before crossing `CORRIDOR-GATE`?
 
+![GRIDLINE Maritime I&W Analysis, Side-by-Side Compare & Live System Prompt Drawer](docs/ui-intel-workbench.png)
+
+---
+
+## Prompt Unlocking, Side-by-Side Compare & Local Fine-Tuning
+
+Small local models (`4B`–`12B`) give weak answers when silently locked into an irrelevant domain persona, starved of reasoning tokens, or forced into rigid boilerplate. GRIDLINE separates **framing** from **model weights** across three layers:
+
+1. **Unconstrained Startup & Live-Editable Prompt Profiles (Layer A):**
+   - Launches in **`FREEFORM // BLANK CANVAS`** (`Attach Map` off, empty constraints box) with **`Critical Analyst (Desktop Style)`** active—challenging weak premises, flagging contradictions, explaining why a plan could flop in practice, and tagging untested ideas with `[hypothesis]`.
+   - Switch anytime between **`Critical Analyst`**, **`Constraint Breaker (First-Principles)`**, **`Field Dispatch & Map I&W`**, and **`Raw / Unconstrained`** (`""` empty system prompt—omits the `"system"` role completely).
+   - Open the **`System Prompt`** drawer in the composer to inspect, live-edit, or **`Wipe Blank (Raw)`** every word sent to the model.
+   - **Side-by-Side `Compare A/B` Arena:** Run the exact same prompt across two providers or modes simultaneously (e.g., `Local gridline-critic:8b (Fast 2-Pass)` vs. `Claude CLI (Direct Chat)`, or `2-Pass` vs. `1-Shot Baseline`).
+2. **Tuned Local Ollama Critic Profile (Layer B — `finetune/Modelfile.critic`):**
+   ```bash
+   ./finetune/build_ollama_critic.sh qwen3:8b gridline-critic:8b
+   ```
+   Creates **`gridline-critic:8b`** instantly (reusing existing Ollama model blobs with zero extra disk usage), tuned for direct critique (`temperature 0.55`, `top_p 0.90`, `repeat_penalty 1.08`, `num_ctx 16384`).
+3. **Desktop-Model Gold Distillation & 4-Bit Apple Silicon QLoRA (Layer C — `finetune/finetune_mlx.py`):**
+   - Click **`Edit / Save as Gold`** on any reply card (or **`+ Gold Pair`** in the topbar) to refine an answer or paste a sharp desktop-model critique directly into `dataset/train.jsonl`.
+   - Validate, deduplicate, and split `dataset/train.jsonl` into `mlx-lm` `train.jsonl` + `valid.jsonl`, and fine-tune a 4-bit QLoRA adapter in ~5.5–7 GB unified memory on a 16 GB Apple Silicon Mac:
+   ```bash
+   # Validate & split curated gold pairs
+   python3 finetune/finetune_mlx.py --prepare-only
+
+   # Print or run 16 GB-safe 4-bit MLX QLoRA training + fuse/serve commands
+   python3 finetune/finetune_mlx.py
+   ```
+
 ---
 
 ## Architecture
@@ -122,10 +151,15 @@ flowchart LR
   - `INC // HOME CARE & SOCIAL WORK` — Home health nurses, social workers, and wheelchair shuttle routing during a storm outage
   - `INC // WILDFIRE & EVACUATION` — Fire, police traffic control, and social-service assisted-living evacuation
   - `INC // MARITIME I&W ANALYSIS` — Air-gapped maritime domain awareness, OSINT source grading, and subsea cable I&W tabletop assessment
-- **3 Reasoning Modes (`decision_tree.py`):**
-  - **Dispatch Chat:** Live token-streamed multi-turn decision sounding board.
-  - **Fast 2-Pass Tree (`--two-pass`):** Framing + safety/risk notes in Pass 1, streamed 5-section decision tree in Pass 2 (~2.5× faster than 3-Pass).
-  - **Deep 3-Pass Tree:** JSON enumeration (`1` call) → isolated risk pre-mortem per option (`N` calls) → comparison matrix & branching tree synthesis (`1` call).
+- **4 Reasoning Modes + Side-by-Side Compare (`decision_tree.py`, `gridline.py`):**
+  - **Direct Chat:** Live token-streamed multi-turn critique and sounding board.
+  - **1-Shot Baseline (`--single-pass`):** Single-call baseline for honest A/B testing against multi-pass.
+  - **Fast 2-Pass Tree (`--two-pass`):** Premise & risk audit in Pass 1, streamed decision matrix & branches in Pass 2.
+  - **Deep 3-Pass Tree (`--parallel`):** JSON enumeration (`1` call) → isolated pre-mortem per option (`N` calls, sequential or concurrent `Parallel Pass-2`) → synthesized matrix & branches (`1` call).
+  - **Compare A/B Mode:** Dual-column live streaming comparing any two providers or modes side-by-side, plus collapsible **`Inspect Model Reasoning (<think>)`** drawers whenever thinking tokens are emitted.
+- **Local File Ingestion, Persistent Sessions & Custom Map Presets:**
+  - Drag-and-drop or click **`Attach File`** to feed local `.md`, `.txt`, `.csv` (with automatic row/column summary), `.json`, code, or `.log` files into any prompt 100% offline.
+  - Save & reload full threads, custom system prompts, and dropped map layouts via **`Sessions`** (`workspaces/sessions/`), or click **`Save Preset`** on the map toolbar to save custom tabletop scenarios (`workspaces/custom_missions.json`).
 - **Local Apple Silicon Speed Tuning:**
   - `serve.sh` launches `llama.cpp` with Metal offload (`-ngl 99`), Flash Attention (`-fa on`), `q8_0` KV cache (`-ctk q8_0 -ctv q8_0`), and `--fit on`.
   - Disables Qwen 3 hidden reasoning overhead via `"reasoning_effort": "none"` when **Fast (`no_think`)** is checked.
@@ -216,16 +250,22 @@ python3 decision_tree.py \
 ├── missions.py             # 5 public-safety, field-care & analytical presets + map serializer
 ├── decision_chat.py        # Backwards-compatible entrypoint -> gridline.main()
 ├── serve.sh                # Apple Silicon Metal launcher for llama.cpp
-├── test_decision_tree.py   # Mock OpenAI + HTTP server unit/integration test suite
+├── test_decision_tree.py   # 19-test mock OpenAI + HTTP server unit/integration suite
+├── finetune/
+│   ├── Modelfile.critic        # Tuned Ollama critical-analyst profile (temperature/ctx/system)
+│   ├── build_ollama_critic.sh  # Zero-copy builder for gridline-critic:8b in Ollama
+│   ├── lora_config.yaml        # 16 GB Apple Silicon 4-bit QLoRA config for mlx-lm
+│   └── finetune_mlx.py         # Gold JSONL validator, deduplicator, splitter & MLX QLoRA runner
 ├── static/
-│   ├── index.html          # Split-screen dispatch workbench layout
-│   ├── styles.css          # Dark dispatch telemetry theme
-│   └── app.js              # Interactive SVG map, callsign linking & live stream UI
+│   ├── index.html          # Split-screen workbench, Compare A/B, Gold & Sessions modals
+│   ├── styles.css          # Dark dispatch & critique telemetry theme
+│   └── app.js              # SVG map, prompt drawer, file drop, <think> drawer & live stream UI
 └── docs/
     ├── cover-gridline.png
     ├── ui-command-center.png
     ├── ui-decision-tree.png
-    └── ui-home-care.png
+    ├── ui-home-care.png
+    └── ui-intel-workbench.png
 ```
 
 ---
@@ -236,7 +276,7 @@ python3 decision_tree.py \
 python3 -m unittest -v test_decision_tree.py
 ```
 
-All 13 tests run locally against an in-process mock OpenAI SSE server (`ThreadingHTTPServer`) and temp mock CLI binaries with zero external network calls.
+All 19 tests run locally against an in-process mock OpenAI SSE server (`ThreadingHTTPServer`) and temp mock CLI binaries with zero external network calls.
 
 ## License
 

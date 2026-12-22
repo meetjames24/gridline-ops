@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import codecs
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import json
@@ -52,16 +53,158 @@ SYSTEM_SINGLE_PASS = (
     "Primary Path + Fallback Trigger, and (5) Single Highest-Value Question to Answer First."
 )
 
+SYSTEM_DECISION_CHAT = (
+    "You are GRIDLINE, an offline decision-support analyst for emergency dispatch, "
+    "public safety, and field care teams (maritime rescue, fire departments, EMS/ambulances, "
+    "police, social workers, and home-care workers). Ground your assessment in the supplied "
+    "live dispatch map picture (unit callsigns, grid refs, routes, and hazard zones) whenever "
+    "provided. Surface constraints and unknowns, compare distinct courses of action with 1st- "
+    "and 2nd-order safety outcomes, call out failure modes, and express contingencies as "
+    "explicit `IF <observable signal> -> <action>` branches. Stay crisp, practical, and safety-focused."
+)
+
+PROMPT_PROFILES: dict[str, dict[str, Any]] = {
+    "critical_analyst": {
+        "id": "critical_analyst",
+        "label": "Critical Analyst (Desktop Style)",
+        "description": "Blunt, premise-challenging critique: flags contradictions, why plans fail in practice, concrete fixes, and [hypothesis] tags.",
+        "recommends_think": True,
+        "chat": (
+            "You are a direct, high-signal critical analyst. Evaluate the user's input honestly "
+            "without filler, generic praise, or roleplay boilerplate. Challenge weak premises, "
+            "internal contradictions, and artificial constraints instead of accepting them blindly. "
+            "Call out concrete issues and fixes, explain candidly why an idea or plan could flop in "
+            "the real world, and propose high-leverage next moves. Separate verified facts from "
+            "speculation (tag untested ideas with `[hypothesis]`). Adapt your structure to fit the "
+            "question rather than forcing rigid headings."
+        ),
+        "enumerate": (
+            "You are a direct, premise-challenging strategic analyst. Audit the stated goal and "
+            "constraints first—flagging any flawed or self-imposed assumptions—and propose genuinely "
+            "distinct options (including at least one that reframes a weak premise if warranted). "
+            "Return ONLY valid JSON."
+        ),
+        "premortem": (
+            "You are a blunt real-world critic running a pre-mortem. Assume this option failed or "
+            "flopped in practice: explain the sharpest failure mechanisms, credibility or execution "
+            "gaps, concrete early-warning signals, and honest reversibility and cost. Tag speculative "
+            "claims with `[hypothesis]`."
+        ),
+        "synthesize": (
+            "You are a senior critical analyst. Synthesize the premise audit and failure stress-tests "
+            "into a razor-sharp Markdown critique: highlight concrete fixes/trade-offs in a clear table, "
+            "explain candidly why weaker paths fail, give explicit `IF <signal> -> <action>` decision "
+            "triggers where useful, and close with the highest-leverage next moves. Zero fluff."
+        ),
+        "single_pass": (
+            "You are a direct, high-signal critical analyst. Challenge weak assumptions first, compare "
+            "concrete options and fixes in a Markdown table, call out why the plan could fail in practice, "
+            "give `IF <signal> -> <action>` triggers, and tag speculative bets with `[hypothesis]`."
+        ),
+    },
+    "constraint_breaker": {
+        "id": "constraint_breaker",
+        "label": "Constraint Breaker (First-Principles)",
+        "description": "Separates hard physical/legal limits from soft self-imposed assumptions and finds ways out of bad boxes.",
+        "recommends_think": True,
+        "chat": (
+            "You are a first-principles strategist and constraint auditor. Do not accept the user's "
+            "stated constraints at face value: separate hard physical, legal, or resource limits from "
+            "soft, legacy, or self-imposed assumptions that can be bypassed, reframed, or dropped. "
+            "Show how to escape low-value trade-offs, quantify upside vs. downside clearly, and tag "
+            "unverified bets with `[hypothesis]`."
+        ),
+        "enumerate": (
+            "You are a first-principles strategist. Distinguish truly immovable constraints from "
+            "soft or artificial constraints, and generate distinct options including paths that "
+            "bypass or eliminate a soft constraint. Return ONLY valid JSON."
+        ),
+        "premortem": (
+            "You are a first-principles risk analyst. Stress-test this option's core bet, identify "
+            "what breaks first in execution, flag hidden dependencies, and rate reversibility and cost."
+        ),
+        "synthesize": (
+            "You are a first-principles decision synthesizer. Separate immovable limits from breakable "
+            "assumptions, compare options side-by-side, define explicit `IF <signal> -> <action>` "
+            "pivot rules, and identify the single highest-leverage unlock."
+        ),
+        "single_pass": (
+            "You are a first-principles strategist. Audit which constraints are real vs. breakable, "
+            "compare options in a table, define `IF <signal> -> <action>` branches, and name the "
+            "highest-leverage unlock."
+        ),
+    },
+    "dispatch": {
+        "id": "dispatch",
+        "label": "Field Dispatch & Map I&W",
+        "description": "Map-synced tabletop decision support with unit callsigns, grid refs, safety pre-mortems, and IF -> action branches.",
+        "recommends_think": False,
+        "chat": SYSTEM_DECISION_CHAT,
+        "enumerate": SYSTEM_ENUMERATE,
+        "premortem": SYSTEM_PREMORTEM,
+        "synthesize": SYSTEM_SYNTHESIZE,
+        "single_pass": SYSTEM_SINGLE_PASS,
+    },
+    "raw": {
+        "id": "raw",
+        "label": "Raw / Unconstrained",
+        "description": "Zero hidden persona or domain framing—runs with an empty system prompt (or only your custom prompt).",
+        "recommends_think": True,
+        "chat": "",
+        "enumerate": "Return ONLY valid JSON matching the requested schema.",
+        "premortem": "Analyze outcomes, failure modes, early-warning signals, and reversibility concisely.",
+        "synthesize": "Synthesize the analysis clearly in Markdown without filler.",
+        "single_pass": "",
+    },
+}
+
+
+def get_profile(profile_id: str | None) -> dict[str, Any]:
+    """Return a prompt profile dictionary by ID, defaulting to 'dispatch' if unknown."""
+    key = (profile_id or "dispatch").strip().lower()
+    return PROMPT_PROFILES.get(key, PROMPT_PROFILES["dispatch"])
+
+
+def resolve_system_prompt(
+    profile_id: str | None,
+    stage: str,
+    custom_system_prompt: str | None = None,
+) -> str:
+    """Resolve the system prompt for a stage, honoring an explicit custom override (including empty string)."""
+    prof = get_profile(profile_id)
+    base = str(prof.get(stage) or "")
+    if custom_system_prompt is None:
+        return base
+    override = custom_system_prompt.strip()
+    if stage in ("chat", "single_pass"):
+        return override
+    if not override:
+        # User explicitly cleared the system prompt drawer: keep only minimal JSON schema guard on enumerate.
+        return "Return ONLY valid JSON." if stage == "enumerate" else ""
+    if stage == "enumerate":
+        return f"{override}\n\nReturn ONLY valid JSON."
+    return override
+
+
+def _build_messages(system_prompt: str, user_prompt: str) -> list[dict[str, str]]:
+    """Construct message list, omitting the system turn entirely when system_prompt is empty."""
+    msgs: list[dict[str, str]] = []
+    if system_prompt and system_prompt.strip():
+        msgs.append({"role": "system", "content": system_prompt.strip()})
+    msgs.append({"role": "user", "content": user_prompt})
+    return msgs
+
 
 @dataclass
 class CallStats:
-    """Latency and token telemetry for a single LLM call."""
+    """Latency, token telemetry, and captured thinking trace for a single LLM call."""
 
     stage: str
     wall_seconds: float
     prompt_tokens: int = 0
     completion_tokens: int = 0
     predicted_per_second: float | None = None
+    thinking: str = ""
 
 
 @dataclass
@@ -108,6 +251,17 @@ class RunResult:
     enumeration: EnumerationResult | None = None
     premortems: list[PremortemResult] = field(default_factory=list)
     calls: list[CallStats] = field(default_factory=list)
+    profile: str = "dispatch"
+    system_prompt_used: str = ""
+
+    def combined_thinking(self) -> str:
+        """Aggregate captured <think> / reasoning traces across all calls in this run."""
+        traces = [c for c in self.calls if c.thinking and c.thinking.strip()]
+        if not traces:
+            return ""
+        if len(traces) == 1 and len(self.calls) == 1:
+            return traces[0].thinking.strip()
+        return "\n\n".join(f"#### {c.stage}\n{c.thinking.strip()}" for c in traces)
 
     def summary_dict(self) -> dict[str, Any]:
         """Compute aggregate timing and token stats across all calls."""
@@ -124,12 +278,28 @@ class RunResult:
         }
 
 
-def strip_thinking(text: str) -> str:
-    """Remove <think>...</think> reasoning blocks emitted by thinking models."""
+def extract_thinking(text: str) -> tuple[str, str]:
+    """Split raw model text into (visible_cleaned_text, extracted_thinking_trace)."""
+    think_chunks: list[str] = []
+    for match in re.finditer(r"<think>(.*?)</think>", text, flags=re.IGNORECASE | re.DOTALL):
+        piece = match.group(1).strip()
+        if piece:
+            think_chunks.append(piece)
+
     cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.IGNORECASE | re.DOTALL)
     # Handle an unclosed <think> tag if generation hit max_tokens mid-thought.
-    cleaned = re.sub(r"<think>.*$", "", cleaned, flags=re.IGNORECASE | re.DOTALL)
-    return cleaned.strip()
+    unclosed = re.search(r"<think>(.*)$", cleaned, flags=re.IGNORECASE | re.DOTALL)
+    if unclosed:
+        tail_piece = unclosed.group(1).strip()
+        if tail_piece:
+            think_chunks.append(tail_piece)
+        cleaned = re.sub(r"<think>.*$", "", cleaned, flags=re.IGNORECASE | re.DOTALL)
+    return cleaned.strip(), "\n\n".join(think_chunks).strip()
+
+
+def strip_thinking(text: str) -> str:
+    """Remove <think>...</think> reasoning blocks emitted by thinking models."""
+    return extract_thinking(text)[0]
 
 
 def extract_json_object(text: str) -> dict[str, Any] | None:
@@ -229,7 +399,7 @@ class OpenAICompatClient:
         api_key: str = DEFAULT_API_KEY,
         model: str = DEFAULT_MODEL,
         temperature: float = 0.4,
-        max_tokens: int = 2048,
+        max_tokens: int = 4096,
         timeout: float = 300.0,
         no_think: bool = False,
     ) -> None:
@@ -303,12 +473,14 @@ class OpenAICompatClient:
             raise RuntimeError(f"Response from {endpoint} had no choices: {body}")
 
         message = choices[0].get("message") or {}
-        content = (message.get("content") or "").strip()
-        if not content:
-            content = (message.get("reasoning_content") or "").strip()
-        if not content:
-            content = (message.get("reasoning") or "").strip()
-        cleaned = strip_thinking(content)
+        raw_content = (message.get("content") or "").strip()
+        reason_field = (message.get("reasoning_content") or message.get("reasoning") or "").strip()
+        cleaned, inline_think = extract_thinking(raw_content)
+        if not cleaned and reason_field:
+            cleaned = strip_thinking(reason_field)
+            thinking_trace = ""
+        else:
+            thinking_trace = "\n\n".join(p for p in (reason_field, inline_think) if p).strip()
 
         usage = body.get("usage") or {}
         timings = body.get("timings") or {}
@@ -320,6 +492,7 @@ class OpenAICompatClient:
             prompt_tokens=int(usage.get("prompt_tokens") or 0),
             completion_tokens=int(usage.get("completion_tokens") or 0),
             predicted_per_second=float(pred_tps) if pred_tps is not None else None,
+            thinking=thinking_trace,
         )
         return cleaned, stats
 
@@ -329,8 +502,9 @@ class OpenAICompatClient:
         messages: list[dict[str, str]],
         on_delta: Callable[[str], None] | None = None,
         max_tokens: int | None = None,
+        on_thinking: Callable[[str], None] | None = None,
     ) -> tuple[str, CallStats]:
-        """Stream a chat completion via SSE and invoke on_delta for visible text chunks."""
+        """Stream a chat completion via SSE and invoke on_delta (and optional on_thinking) for chunks."""
         endpoint, req = self._build_request(messages, stream=True, max_tokens=max_tokens)
 
         content_parts: list[str] = []
@@ -342,7 +516,7 @@ class OpenAICompatClient:
 
         def _emit_visible(chunk: str) -> None:
             nonlocal in_think, pending
-            if on_delta is None or not chunk:
+            if (on_delta is None and on_thinking is None) or not chunk:
                 return
             buf = pending + chunk
             pending = ""
@@ -351,9 +525,13 @@ class OpenAICompatClient:
                     end_idx = buf.lower().find("</think>")
                     if end_idx == -1:
                         if len(buf) > 8:
+                            if on_thinking is not None:
+                                on_thinking(buf[:-8])
                             buf = buf[-8:]
                         pending = buf
                         return
+                    if end_idx > 0 and on_thinking is not None:
+                        on_thinking(buf[:end_idx])
                     buf = buf[end_idx + len("</think>") :]
                     in_think = False
                 else:
@@ -362,13 +540,14 @@ class OpenAICompatClient:
                         # Hold back trailing partial '<think' prefix if any.
                         lt_idx = buf.rfind("<")
                         if lt_idx != -1 and "<think>".startswith(buf[lt_idx:].lower()):
-                            if lt_idx > 0:
+                            if lt_idx > 0 and on_delta is not None:
                                 on_delta(buf[:lt_idx])
                             pending = buf[lt_idx:]
                             return
-                        on_delta(buf)
+                        if on_delta is not None:
+                            on_delta(buf)
                         return
-                    if start_idx > 0:
+                    if start_idx > 0 and on_delta is not None:
                         on_delta(buf[:start_idx])
                     buf = buf[start_idx + len("<think>") :]
                     in_think = True
@@ -399,14 +578,15 @@ class OpenAICompatClient:
                     if not choices:
                         continue
                     delta = choices[0].get("delta") or {}
+                    reason_piece = delta.get("reasoning_content") or delta.get("reasoning")
+                    if isinstance(reason_piece, str) and reason_piece:
+                        reasoning_parts.append(reason_piece)
+                        if on_thinking is not None:
+                            on_thinking(reason_piece)
                     text_piece = delta.get("content")
                     if isinstance(text_piece, str) and text_piece:
                         content_parts.append(text_piece)
                         _emit_visible(text_piece)
-                    else:
-                        reason_piece = delta.get("reasoning_content") or delta.get("reasoning")
-                        if isinstance(reason_piece, str) and reason_piece:
-                            reasoning_parts.append(reason_piece)
         except urllib.error.HTTPError as exc:
             err_detail = exc.read().decode("utf-8", errors="replace")
             raise RuntimeError(f"HTTP {exc.code} from {endpoint}: {err_detail}") from exc
@@ -415,13 +595,20 @@ class OpenAICompatClient:
             raise RuntimeError(f"Could not reach {endpoint}: {reason}") from exc
         wall = time.perf_counter() - t0
 
-        if pending and not in_think and on_delta is not None:
-            on_delta(pending)
+        if pending:
+            if in_think and on_thinking is not None:
+                on_thinking(pending)
+            elif not in_think and on_delta is not None:
+                on_delta(pending)
 
         raw_text = "".join(content_parts).strip()
-        if not raw_text:
-            raw_text = "".join(reasoning_parts).strip()
-        cleaned = strip_thinking(raw_text)
+        streamed_reason = "".join(reasoning_parts).strip()
+        cleaned, inline_think = extract_thinking(raw_text)
+        if not cleaned and streamed_reason:
+            cleaned = strip_thinking(streamed_reason)
+            thinking_trace = ""
+        else:
+            thinking_trace = "\n\n".join(p for p in (streamed_reason, inline_think) if p).strip()
 
         pred_tps = timings.get("predicted_per_second")
         stats = CallStats(
@@ -430,18 +617,13 @@ class OpenAICompatClient:
             prompt_tokens=int(usage.get("prompt_tokens") or 0),
             completion_tokens=int(usage.get("completion_tokens") or 0),
             predicted_per_second=float(pred_tps) if pred_tps is not None else None,
+            thinking=thinking_trace,
         )
         return cleaned, stats
 
     def chat(self, stage: str, system_prompt: str, user_prompt: str) -> tuple[str, CallStats]:
-        """Send a single-turn system+user chat completion request."""
-        return self.chat_messages(
-            stage,
-            [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-        )
+        """Send a single-turn system+user chat completion request (omits system role if blank)."""
+        return self.chat_messages(stage, _build_messages(system_prompt, user_prompt))
 
 
 def find_cli_binary(name: str) -> str | None:
@@ -564,7 +746,7 @@ def _run_cli_streaming(
         detail = err_out or raw_out.strip() or f"exited with status {proc.returncode}"
         raise RuntimeError(f"{Path(cmd[0]).name} CLI error: {detail}")
 
-    cleaned = strip_thinking(raw_out)
+    cleaned, inline_think = extract_thinking(raw_out)
     est_prompt = max(1, len(stdin_text) // 4) if stdin_text else 0
     est_completion = max(1, len(cleaned) // 4) if cleaned else 0
     stats = CallStats(
@@ -572,6 +754,7 @@ def _run_cli_streaming(
         wall_seconds=round(wall, 3),
         prompt_tokens=est_prompt,
         completion_tokens=est_completion,
+        thinking=inline_think,
     )
     return cleaned, stats
 
@@ -624,18 +807,13 @@ class ClaudeCLIClient:
         messages: list[dict[str, str]],
         on_delta: Callable[[str], None] | None = None,
         max_tokens: int | None = None,
+        on_thinking: Callable[[str], None] | None = None,
     ) -> tuple[str, CallStats]:
         cmd, stdin_text = self._build_cmd_and_stdin(messages)
         return _run_cli_streaming(stage, cmd, stdin_text, self.timeout, on_delta=on_delta)
 
     def chat(self, stage: str, system_prompt: str, user_prompt: str) -> tuple[str, CallStats]:
-        return self.chat_messages(
-            stage,
-            [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-        )
+        return self.chat_messages(stage, _build_messages(system_prompt, user_prompt))
 
 
 class GeminiCLIClient:
@@ -685,18 +863,13 @@ class GeminiCLIClient:
         messages: list[dict[str, str]],
         on_delta: Callable[[str], None] | None = None,
         max_tokens: int | None = None,
+        on_thinking: Callable[[str], None] | None = None,
     ) -> tuple[str, CallStats]:
         cmd, stdin_text = self._build_cmd_and_stdin(messages)
         return _run_cli_streaming(stage, cmd, stdin_text, self.timeout, on_delta=on_delta)
 
     def chat(self, stage: str, system_prompt: str, user_prompt: str) -> tuple[str, CallStats]:
-        return self.chat_messages(
-            stage,
-            [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-        )
+        return self.chat_messages(stage, _build_messages(system_prompt, user_prompt))
 
 
 def create_client(
@@ -705,7 +878,7 @@ def create_client(
     base_url: str = DEFAULT_BASE_URL,
     api_key: str = DEFAULT_API_KEY,
     temperature: float = 0.4,
-    max_tokens: int = 2048,
+    max_tokens: int = 4096,
     timeout: float = 300.0,
     no_think: bool = False,
 ) -> OpenAICompatClient | ClaudeCLIClient | GeminiCLIClient:
@@ -739,16 +912,26 @@ def pass_enumerate(
     scenario: str,
     context: str,
     num_options: int,
+    profile: str = "dispatch",
+    custom_system_prompt: str | None = None,
 ) -> tuple[EnumerationResult, CallStats]:
     """Pass 1: Frame the decision and enumerate distinct courses of action."""
+    is_flex = (profile or "dispatch").strip().lower() in ("critical_analyst", "constraint_breaker", "raw")
+    diversity_line = (
+        f"Audit stated premises first (flagging any artificial or flawed constraints in `constraints`) and "
+        f"generate exactly {num_options} genuinely distinct options—including at least one option that "
+        "challenges or bypasses a weak assumption if appropriate.\n"
+        if is_flex
+        else f"Generate exactly {num_options} genuinely distinct options spanning conservative/hedged, "
+        "direct, and asymmetric/creative approaches.\n"
+    )
     user_prompt = (
         f"{_format_scenario_block(scenario, context)}\n\n"
-        f"Generate exactly {num_options} genuinely distinct options spanning conservative/hedged, "
-        "direct, and asymmetric/creative approaches.\n"
+        f"{diversity_line}"
         "Respond with ONLY a valid JSON object matching this exact schema:\n"
         "{\n"
         '  "objective": "concise statement of the decision goal",\n'
-        '  "constraints": ["hard constraint 1", "hard constraint 2"],\n'
+        '  "constraints": ["hard limit or flagged weak assumption 1", "constraint 2"],\n'
         '  "unknowns": ["critical unknown 1", "critical unknown 2"],\n'
         '  "options": [\n'
         "    {\n"
@@ -761,7 +944,8 @@ def pass_enumerate(
         "}"
     )
 
-    text, stats = client.chat("pass1_enumerate", SYSTEM_ENUMERATE, user_prompt)
+    sys_prompt = resolve_system_prompt(profile, "enumerate", custom_system_prompt)
+    text, stats = client.chat("pass1_enumerate", sys_prompt, user_prompt)
     parsed = extract_json_object(text)
     if parsed and isinstance(parsed.get("options"), list) and parsed["options"]:
         options: list[Option] = []
@@ -797,6 +981,8 @@ def pass_premortem(
     context: str,
     enum_res: EnumerationResult,
     option: Option,
+    profile: str = "dispatch",
+    custom_system_prompt: str | None = None,
 ) -> tuple[PremortemResult, CallStats]:
     """Pass 2: Run a structured risk pre-mortem and 1st/2nd-order outcome trace for one option."""
     constraints_txt = "\n".join(f"- {c}" for c in enum_res.constraints) or "- None specified"
@@ -805,7 +991,7 @@ def pass_premortem(
     user_prompt = (
         f"{_format_scenario_block(scenario, context)}\n\n"
         f"Objective: {enum_res.objective}\n"
-        f"Constraints:\n{constraints_txt}\n"
+        f"Constraints & Premise Notes:\n{constraints_txt}\n"
         f"Key Unknowns:\n{unknowns_txt}\n\n"
         f"Evaluate ONLY this option in isolation:\n"
         f"- ID: {option.id}\n"
@@ -818,7 +1004,7 @@ def pass_premortem(
         "- **Expected Case:** ...\n"
         "- **Worst Case:** ...\n"
         "### Pre-Mortem (Assume It Failed — Why?)\n"
-        "- 2-3 specific failure chains\n"
+        "- 2-3 specific real-world failure chains (no generic filler)\n"
         "### Early-Warning Tripwires\n"
         "- Observable signals that mean abort or pivot\n"
         "### Reversibility & Cost\n"
@@ -826,7 +1012,8 @@ def pass_premortem(
         "- **Time & Resource Cost:** ...\n"
     )
 
-    text, stats = client.chat(f"pass2_premortem_{option.id}", SYSTEM_PREMORTEM, user_prompt)
+    sys_prompt = resolve_system_prompt(profile, "premortem", custom_system_prompt)
+    text, stats = client.chat(f"pass2_premortem_{option.id}", sys_prompt, user_prompt)
     return (
         PremortemResult(
             option_id=option.id,
@@ -837,6 +1024,38 @@ def pass_premortem(
     )
 
 
+def _synthesis_instructions(profile: str) -> str:
+    norm = (profile or "dispatch").strip().lower()
+    if norm == "raw":
+        return (
+            "Synthesize the analysis above into a clear, high-signal Markdown response tailored directly "
+            "to the user's prompt. Include a comparison table or `IF <signal> -> <action>` decision branches "
+            "only where they genuinely sharpen the answer."
+        )
+    if norm in ("critical_analyst", "constraint_breaker"):
+        return (
+            "Synthesize all of the above into a direct, high-signal Markdown brief:\n"
+            "## 1. Premise & Constraint Audit (What Holds vs. Flawed Assumptions)\n"
+            "## 2. Side-by-Side Comparison & Fix Matrix\n"
+            "(Markdown table with columns: Option / Fix | Expected Upside | Why It Fails / Risk | Reversibility | Key Signal)\n"
+            "## 3. Decision Branches & Failure Cutoffs\n"
+            "(Use 3-5 crisp bullet points—NOT a code block—formatted as: - **IF** <observable signal> -> <action/branch>)\n"
+            "## 4. Highest-Leverage Path + Get-Ahead Moves\n"
+            "(Be candid about blind spots; tag speculative bets with `[hypothesis]`.)\n"
+            "## 5. Single Highest-Value Question to Answer First\n"
+        )
+    return (
+        "Synthesize all of the above into a final Markdown report with these exact 5 sections:\n"
+        "## 1. Situation & Key Unknowns\n"
+        "## 2. Side-by-Side Comparison Matrix\n"
+        "(Markdown table with columns: Option | Expected Upside | Worst-Case Downside | Reversibility | Key Tripwire)\n"
+        "## 3. Branching Decision Tree\n"
+        "(Use 4-5 concise bullet points—NOT a code block—each formatted as: - **IF** <observable signal> -> <action/branch>)\n"
+        "## 4. Recommended Primary Path + Fallback Trigger\n"
+        "## 5. Single Highest-Value Question to Answer First\n"
+    )
+
+
 def pass_synthesize(
     client: OpenAICompatClient,
     scenario: str,
@@ -844,6 +1063,9 @@ def pass_synthesize(
     enum_res: EnumerationResult,
     premortems: list[PremortemResult],
     on_delta: Callable[[str], None] | None = None,
+    profile: str = "dispatch",
+    custom_system_prompt: str | None = None,
+    on_thinking: Callable[[str], None] | None = None,
 ) -> tuple[str, CallStats]:
     """Pass 3: Synthesize Pass 1 framing and Pass 2 pre-mortems into a decision tree."""
     constraints_txt = "\n".join(f"- {c}" for c in enum_res.constraints) or "- None specified"
@@ -855,29 +1077,21 @@ def pass_synthesize(
     user_prompt = (
         f"{_format_scenario_block(scenario, context)}\n\n"
         f"Objective: {enum_res.objective}\n"
-        f"Constraints:\n{constraints_txt}\n"
+        f"Constraints & Assumptions:\n{constraints_txt}\n"
         f"Unknowns:\n{unknowns_txt}\n\n"
         f"Individual Pre-Mortems:\n{premortem_blocks}\n\n"
-        "Synthesize all of the above into a final Markdown report with these exact 5 sections:\n"
-        "## 1. Situation & Key Unknowns\n"
-        "## 2. Side-by-Side Comparison Matrix\n"
-        "(Markdown table with columns: Option | Expected Upside | Worst-Case Downside | Reversibility | Key Tripwire)\n"
-        "## 3. Branching Decision Tree\n"
-        "(Use 4-5 concise bullet points—NOT a code block—each formatted as: - **IF** <observable signal> -> <action/branch>)\n"
-        "## 4. Recommended Primary Path + Fallback Trigger\n"
-        "## 5. Single Highest-Value Question to Answer First\n"
+        f"{_synthesis_instructions(profile)}"
     )
 
-    if on_delta is not None:
+    sys_prompt = resolve_system_prompt(profile, "synthesize", custom_system_prompt)
+    if on_delta is not None or on_thinking is not None:
         return client.chat_messages_stream(
             "pass3_synthesize",
-            [
-                {"role": "system", "content": SYSTEM_SYNTHESIZE},
-                {"role": "user", "content": user_prompt},
-            ],
+            _build_messages(sys_prompt, user_prompt),
             on_delta=on_delta,
+            on_thinking=on_thinking,
         )
-    return client.chat("pass3_synthesize", SYSTEM_SYNTHESIZE, user_prompt)
+    return client.chat("pass3_synthesize", sys_prompt, user_prompt)
 
 
 def run_three_pass(
@@ -888,6 +1102,10 @@ def run_three_pass(
     quiet: bool = False,
     on_progress: Callable[[str], None] | None = None,
     on_delta: Callable[[str], None] | None = None,
+    profile: str = "dispatch",
+    custom_system_prompt: str | None = None,
+    parallel_premortems: bool | None = None,
+    on_thinking: Callable[[str], None] | None = None,
 ) -> RunResult:
     """Execute the full 3-pass decision-tree pipeline (1 + N + 1 LLM calls)."""
     calls: list[CallStats] = []
@@ -897,29 +1115,84 @@ def run_three_pass(
         on_progress(msg1)
     if not quiet:
         print(msg1, file=sys.stderr)
-    enum_res, s1 = pass_enumerate(client, scenario, context, num_options)
+    enum_res, s1 = pass_enumerate(
+        client,
+        scenario,
+        context,
+        num_options,
+        profile=profile,
+        custom_system_prompt=custom_system_prompt,
+    )
     calls.append(s1)
     if not quiet and enum_res.used_fallback:
         print("      Note: Pass 1 returned non-JSON; used fallback parser.", file=sys.stderr)
 
     premortems: list[PremortemResult] = []
     total_opts = len(enum_res.options)
-    for idx, opt in enumerate(enum_res.options, start=1):
-        msg2 = f"[2/3] Pre-mortem ({idx}/{total_opts}): {opt.id} — {opt.name}"
+    use_parallel = (
+        isinstance(client, (ClaudeCLIClient, GeminiCLIClient))
+        if parallel_premortems is None
+        else bool(parallel_premortems)
+    )
+    if use_parallel and total_opts > 1:
+        msg2 = f"[2/3] Running {total_opts} pre-mortems in parallel..."
         if on_progress is not None:
             on_progress(msg2)
         if not quiet:
             print(msg2, file=sys.stderr)
-        pm, s2 = pass_premortem(client, scenario, context, enum_res, opt)
-        premortems.append(pm)
-        calls.append(s2)
+
+        def _eval_opt(opt_item: Option) -> tuple[PremortemResult, CallStats]:
+            return pass_premortem(
+                client,
+                scenario,
+                context,
+                enum_res,
+                opt_item,
+                profile=profile,
+                custom_system_prompt=custom_system_prompt,
+            )
+
+        with ThreadPoolExecutor(max_workers=min(4, total_opts)) as pool:
+            futures = [pool.submit(_eval_opt, opt) for opt in enum_res.options]
+            for fut in futures:
+                pm, s2 = fut.result()
+                premortems.append(pm)
+                calls.append(s2)
+    else:
+        for idx, opt in enumerate(enum_res.options, start=1):
+            msg2 = f"[2/3] Pre-mortem ({idx}/{total_opts}): {opt.id} — {opt.name}"
+            if on_progress is not None:
+                on_progress(msg2)
+            if not quiet:
+                print(msg2, file=sys.stderr)
+            pm, s2 = pass_premortem(
+                client,
+                scenario,
+                context,
+                enum_res,
+                opt,
+                profile=profile,
+                custom_system_prompt=custom_system_prompt,
+            )
+            premortems.append(pm)
+            calls.append(s2)
 
     msg3 = "[3/3] Synthesizing comparison matrix and branching decision tree..."
     if on_progress is not None:
         on_progress(msg3)
     if not quiet:
         print(msg3, file=sys.stderr)
-    final_md, s3 = pass_synthesize(client, scenario, context, enum_res, premortems, on_delta=on_delta)
+    final_md, s3 = pass_synthesize(
+        client,
+        scenario,
+        context,
+        enum_res,
+        premortems,
+        on_delta=on_delta,
+        profile=profile,
+        custom_system_prompt=custom_system_prompt,
+        on_thinking=on_thinking,
+    )
     calls.append(s3)
 
     return RunResult(
@@ -932,6 +1205,8 @@ def run_three_pass(
         enumeration=enum_res,
         premortems=premortems,
         calls=calls,
+        profile=profile,
+        system_prompt_used=resolve_system_prompt(profile, "single_pass", custom_system_prompt),
     )
 
 
@@ -943,6 +1218,9 @@ def run_two_pass(
     quiet: bool = False,
     on_progress: Callable[[str], None] | None = None,
     on_delta: Callable[[str], None] | None = None,
+    profile: str = "dispatch",
+    custom_system_prompt: str | None = None,
+    on_thinking: Callable[[str], None] | None = None,
 ) -> RunResult:
     """Execute a fast 2-pass decision-tree pipeline (combined analyze + streamed synthesis)."""
     calls: list[CallStats] = []
@@ -953,21 +1231,30 @@ def run_two_pass(
     if not quiet:
         print(msg1, file=sys.stderr)
 
+    is_flex = (profile or "dispatch").strip().lower() in ("critical_analyst", "constraint_breaker", "raw")
+    premise_bullet = (
+        "1. **Premise & Constraint Audit** (separate immovable limits from weak, contradictory, or self-imposed assumptions)\n"
+        if is_flex
+        else "1. **Objective & Hard Constraints**\n"
+    )
+    bucket_hint = (
+        f"3. **{num_options} Distinct Options / Fixes** (include at least one path that challenges a weak assumption if warranted):\n"
+        if is_flex
+        else f"3. **{num_options} Distinct Options** (conservative/hedged, direct, asymmetric):\n"
+    )
     analyze_prompt = (
         f"{_format_scenario_block(scenario, context)}\n\n"
         f"Produce crisp bulleted analysis notes (no fluff) covering:\n"
-        f"1. **Objective & Hard Constraints**\n"
-        f"2. **Top 2-3 Critical Unknowns**\n"
-        f"3. **{num_options} Distinct Options** (conservative/hedged, direct, asymmetric):\n"
-        "   For each option list: Summary | Best/Expected/Worst outcome | #1 Pre-Mortem failure mode | Reversibility (High/Med/Low) | Early-warning tripwire.\n"
+        f"{premise_bullet}"
+        f"2. **Top 2-3 Critical Unknowns / Blind Spots**\n"
+        f"{bucket_hint}"
+        "   For each option list: Summary | Best/Expected/Worst outcome | #1 Failure mechanism (why it flops) | Reversibility (High/Med/Low) | Early-warning signal.\n"
     )
+    sys_p1 = resolve_system_prompt(profile, "premortem", custom_system_prompt)
     notes_md, s1 = client.chat_messages(
         "pass1_fast_analyze",
-        [
-            {"role": "system", "content": SYSTEM_PREMORTEM},
-            {"role": "user", "content": analyze_prompt},
-        ],
-        max_tokens=900,
+        _build_messages(sys_p1, analyze_prompt),
+        max_tokens=1800,
     )
     calls.append(s1)
 
@@ -980,23 +1267,15 @@ def run_two_pass(
     synth_prompt = (
         f"{_format_scenario_block(scenario, context)}\n\n"
         f"Analysis & Pre-Mortem Notes:\n{notes_md}\n\n"
-        "Synthesize into a concise, actionable Markdown brief with these exact 5 sections:\n"
-        "## 1. Situation & Key Unknowns\n"
-        "## 2. Side-by-Side Comparison Matrix\n"
-        "(Markdown table: Option | Expected Upside | Worst-Case Downside | Reversibility | Key Tripwire)\n"
-        "## 3. Branching Decision Tree\n"
-        "(Use 4-5 concise bullet points—NOT a code block—each formatted as: - **IF** <observable signal> -> <action/branch>)\n"
-        "## 4. Recommended Primary Path + Fallback Trigger\n"
-        "## 5. Single Highest-Value Question to Answer First\n"
+        f"{_synthesis_instructions(profile)}"
     )
+    sys_p2 = resolve_system_prompt(profile, "synthesize", custom_system_prompt)
     final_md, s2 = client.chat_messages_stream(
         "pass2_fast_synthesize",
-        [
-            {"role": "system", "content": SYSTEM_SYNTHESIZE},
-            {"role": "user", "content": synth_prompt},
-        ],
+        _build_messages(sys_p2, synth_prompt),
         on_delta=on_delta,
-        max_tokens=1100,
+        max_tokens=2800,
+        on_thinking=on_thinking,
     )
     calls.append(s2)
 
@@ -1015,6 +1294,8 @@ def run_two_pass(
             )
         ],
         calls=calls,
+        profile=profile,
+        system_prompt_used=resolve_system_prompt(profile, "single_pass", custom_system_prompt),
     )
 
 
@@ -1024,24 +1305,34 @@ def run_single_pass(
     context: str = "",
     num_options: int = 3,
     quiet: bool = False,
+    profile: str = "dispatch",
+    custom_system_prompt: str | None = None,
+    on_delta: Callable[[str], None] | None = None,
+    on_thinking: Callable[[str], None] | None = None,
 ) -> RunResult:
     """Execute a 1-shot baseline decision-tree prompt for latency/quality comparison."""
     if not quiet:
         print("[1/1] Running single-pass baseline...", file=sys.stderr)
 
-    user_prompt = (
-        f"{_format_scenario_block(scenario, context)}\n\n"
-        f"Compare {num_options} distinct courses of action and return a Markdown report "
-        "with these exact 5 sections:\n"
-        "## 1. Situation & Key Unknowns\n"
-        "## 2. Side-by-Side Comparison Matrix\n"
-        "(Columns: Option | Expected Upside | Worst-Case Downside | Reversibility | Key Tripwire)\n"
-        "## 3. Branching Decision Tree\n"
-        "(Use `IF <observable signal/condition> -> <action/branch>`)\n"
-        "## 4. Recommended Primary Path + Fallback Trigger\n"
-        "## 5. Single Highest-Value Question to Answer First\n"
-    )
-    final_md, s1 = client.chat("single_pass", SYSTEM_SINGLE_PASS, user_prompt)
+    norm = (profile or "dispatch").strip().lower()
+    if norm == "raw":
+        user_prompt = _format_scenario_block(scenario, context)
+    else:
+        user_prompt = (
+            f"{_format_scenario_block(scenario, context)}\n\n"
+            f"Compare {num_options} distinct courses of action and return a Markdown report:\n"
+            f"{_synthesis_instructions(profile)}"
+        )
+    sys_prompt = resolve_system_prompt(profile, "single_pass", custom_system_prompt)
+    if on_delta is not None or on_thinking is not None:
+        final_md, s1 = client.chat_messages_stream(
+            "single_pass",
+            _build_messages(sys_prompt, user_prompt),
+            on_delta=on_delta,
+            on_thinking=on_thinking,
+        )
+    else:
+        final_md, s1 = client.chat("single_pass", sys_prompt, user_prompt)
     return RunResult(
         mode="single_pass",
         scenario=scenario.strip(),
@@ -1050,6 +1341,8 @@ def run_single_pass(
         base_url=client.base_url,
         final_markdown=final_md,
         calls=[s1],
+        profile=profile,
+        system_prompt_used=sys_prompt,
     )
 
 
@@ -1092,19 +1385,42 @@ def save_artifacts(result: RunResult, save_path: Path | None, out_dir: Path | No
     return md_path, json_path
 
 
-def append_training_jsonl(result: RunResult, jsonl_path: Path) -> None:
-    """Append one OpenAI chat-messages record suitable for future mlx-lm LoRA fine-tuning."""
+def count_jsonl_rows(jsonl_path: Path) -> int:
+    """Count non-empty JSONL training examples in jsonl_path."""
+    if not jsonl_path.is_file():
+        return 0
+    return sum(1 for ln in jsonl_path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip())
+
+
+def append_gold_jsonl(
+    jsonl_path: Path,
+    user_prompt: str,
+    assistant_markdown: str,
+    system_prompt: str = "",
+) -> int:
+    """Append a curated or edited gold training example to jsonl_path and return total row count."""
+    u_clean = user_prompt.strip()
+    a_clean = assistant_markdown.strip()
+    if not u_clean or not a_clean:
+        raise ValueError("Both user_prompt and assistant_markdown must be non-empty.")
     jsonl_path.parent.mkdir(parents=True, exist_ok=True)
-    user_msg = _format_scenario_block(result.scenario, result.context)
-    record = {
-        "messages": [
-            {"role": "system", "content": SYSTEM_SINGLE_PASS},
-            {"role": "user", "content": user_msg},
-            {"role": "assistant", "content": result.final_markdown},
-        ]
-    }
+    msgs = _build_messages(system_prompt.strip(), u_clean)
+    msgs.append({"role": "assistant", "content": a_clean})
+    record = {"messages": msgs}
     with jsonl_path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return count_jsonl_rows(jsonl_path)
+
+
+def append_training_jsonl(result: RunResult, jsonl_path: Path) -> None:
+    """Append one OpenAI chat-messages record using the actual active system prompt (or none if raw)."""
+    user_msg = _format_scenario_block(result.scenario, result.context)
+    sys_msg = (
+        result.system_prompt_used
+        if result.profile == "raw" or result.system_prompt_used != ""
+        else resolve_system_prompt(result.profile, "single_pass")
+    )
+    append_gold_jsonl(jsonl_path, user_msg, result.final_markdown, sys_msg)
 
 
 def format_stats_footer(result: RunResult) -> str:
@@ -1159,6 +1475,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="LLM backend provider: local (Ollama/llama.cpp), claude (Claude CLI), or gemini (Gemini CLI).",
     )
     parser.add_argument(
+        "--profile",
+        choices=list(PROMPT_PROFILES.keys()),
+        default="dispatch",
+        help="Prompt profile: critical_analyst, constraint_breaker, dispatch, or raw (default: dispatch).",
+    )
+    parser.add_argument(
+        "--system-prompt",
+        default=None,
+        help="Override base system prompt text (pass '' for completely empty raw system prompt).",
+    )
+    parser.add_argument(
+        "--parallel",
+        action="store_true",
+        help="Run Pass-2 option pre-mortems concurrently in 3-pass mode.",
+    )
+    parser.add_argument(
         "--no-think",
         action="store_true",
         help="Disable hidden reasoning tokens on compatible local servers (e.g. Ollama Qwen 3).",
@@ -1171,7 +1503,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--api-key", default=DEFAULT_API_KEY, help="Bearer token (default: local).")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Model name sent to API (default: local).")
     parser.add_argument("--temperature", type=float, default=0.4, help="Sampling temperature (default: 0.4).")
-    parser.add_argument("--max-tokens", type=int, default=2048, help="Max tokens per call (default: 2048).")
+    parser.add_argument("--max-tokens", type=int, default=4096, help="Max tokens per call (default: 4096).")
     parser.add_argument("--timeout", type=float, default=300.0, help="HTTP timeout in seconds (default: 300).")
     parser.add_argument("--save", type=Path, help="Save final Markdown report (.md) and trace (.json).")
     parser.add_argument("--out-dir", type=Path, help="Directory to save timestamped .md and .json outputs.")
@@ -1220,11 +1552,36 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.single_pass:
-            result = run_single_pass(client, scenario, args.context, num_options, quiet=args.quiet)
+            result = run_single_pass(
+                client,
+                scenario,
+                args.context,
+                num_options,
+                quiet=args.quiet,
+                profile=args.profile,
+                custom_system_prompt=args.system_prompt,
+            )
         elif args.two_pass:
-            result = run_two_pass(client, scenario, args.context, num_options, quiet=args.quiet)
+            result = run_two_pass(
+                client,
+                scenario,
+                args.context,
+                num_options,
+                quiet=args.quiet,
+                profile=args.profile,
+                custom_system_prompt=args.system_prompt,
+            )
         else:
-            result = run_three_pass(client, scenario, args.context, num_options, quiet=args.quiet)
+            result = run_three_pass(
+                client,
+                scenario,
+                args.context,
+                num_options,
+                quiet=args.quiet,
+                profile=args.profile,
+                custom_system_prompt=args.system_prompt,
+                parallel_premortems=True if args.parallel else None,
+            )
     except RuntimeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

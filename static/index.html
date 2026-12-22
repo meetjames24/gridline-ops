@@ -31,7 +31,11 @@
       </span>
       <select id="providerSelect" class="ctrl-select" title="LLM provider / backend"></select>
       <select id="modelSelect" class="ctrl-select" title="Active LLM model"></select>
-      <button id="exportBtn" class="ctrl-btn" disabled title="Append last tree run to dataset/train.jsonl">Export JSONL</button>
+      <button id="sessionsBtn" class="ctrl-btn" title="Save or reload persistent local workspace sessions">Sessions</button>
+      <button id="openGoldModalBtn" class="ctrl-btn" title="Edit or paste a Gold Desktop/Teacher answer into dataset/train.jsonl">
+        + Gold Pair <span id="datasetCountBadge" class="sys-badge">0</span>
+      </button>
+      <button id="exportBtn" class="ctrl-btn" disabled title="Append last run directly to dataset/train.jsonl">Export JSONL</button>
       <button id="clearBtn" class="ctrl-btn" title="Clear decision feed">Clear Feed</button>
     </div>
   </header>
@@ -61,6 +65,8 @@
           <button type="button" class="tool-pill drop-btn" data-drop="unit">+ Unit</button>
           <button type="button" class="tool-pill drop-btn" data-drop="checkpoint">+ Checkpoint</button>
           <button type="button" class="tool-pill drop-btn" data-drop="hazard">+ Hazard</button>
+          <button type="button" class="tool-pill" id="savePresetBtn" title="Save current map layout &amp; constraints as reusable preset">Save Preset</button>
+          <button type="button" class="tool-pill" id="deletePresetBtn" style="display:none;" title="Delete this custom preset">Del Preset</button>
           <button type="button" class="tool-pill" id="resetMapBtn" title="Reset custom markers">Reset</button>
         </div>
       </div>
@@ -128,43 +134,56 @@
       <div class="mission-banner" id="missionBanner">
         <div class="banner-top">
           <div>
-            <div class="banner-title" id="bannerTitle">INC // MARITIME RESCUE</div>
+            <div class="banner-title" id="bannerTitle">FREEFORM // UNCONSTRAINED ANALYSIS</div>
             <div class="banner-brief" id="bannerBrief"></div>
           </div>
         </div>
         <div class="banner-actions">
           <button type="button" class="demo-btn primary" id="runFastDemoBtn">Run Fast 2-Pass Tree</button>
           <button type="button" class="demo-btn" id="runDeepDemoBtn">Run Deep 3-Pass Tree</button>
-          <button type="button" class="demo-btn" id="runChatDemoBtn">Ask Dispatch Chat</button>
+          <button type="button" class="demo-btn" id="runChatDemoBtn">Ask Direct Chat</button>
+          <button type="button" class="demo-btn" id="runCompareDemoBtn">Side-by-Side Compare</button>
         </div>
       </div>
 
       <main class="feed" id="chatLog">
         <div class="empty-state" id="emptyState">
-          <div class="empty-kicker">PUBLIC SAFETY &amp; FIELD CARE</div>
-          <h2>GRIDLINE Multi-Pass Dispatch Workbench</h2>
+          <div class="empty-kicker">UNCONSTRAINED CRITIQUE &bull; MULTI-PASS TREES &bull; TABLETOP MAPS</div>
+          <h2>GRIDLINE Decision &amp; Critique Workbench</h2>
           <p>
-            Offline local-AI decision-support workbench built for maritime rescue, fire departments,
-            EMS/ambulances, police, social workers, and home-care teams. The live map on the left
-            (units, grid coordinates, routes, and weather/road hazards) syncs directly into every prompt.
+            Start in <strong>Freeform + Critical Analyst</strong> for blunt, premise-challenging feedback with zero
+            preset lock-in—or pick any <strong>INC //</strong> scenario on the left to sync live map units, grid
+            coordinates, and routes. Open <strong>System Prompt</strong> below anytime to edit or wipe the base prompt completely.
           </p>
-          <p class="disclaimer">Decision support for training and tabletop use. Not validated for live dispatch. Humans decide.</p>
+          <p class="disclaimer">Decision support for analytical, training, and tabletop use. Not validated for live dispatch. Humans decide.</p>
         </div>
       </main>
 
-      <footer class="composer">
+      <footer class="composer" id="composerDropZone">
         <div class="toolbar">
           <div class="mode-group" role="group" aria-label="Inference mode">
-            <button type="button" class="mode-btn active" id="modeChatBtn" data-mode="chat">Dispatch Chat</button>
+            <button type="button" class="mode-btn active" id="modeChatBtn" data-mode="chat">Direct Chat</button>
             <button type="button" class="mode-btn" id="modeFastTreeBtn" data-mode="two_pass">Fast 2-Pass Tree</button>
             <button type="button" class="mode-btn" id="modeTreeBtn" data-mode="three_pass">Deep 3-Pass Tree</button>
+            <button type="button" class="mode-btn" id="modeCompareBtn" data-mode="compare">Compare A/B</button>
           </div>
-          <label class="toggle" title="Disables hidden reasoning tokens in Ollama for faster replies">
-            <input type="checkbox" id="noThinkToggle" checked />
+          <label class="profile-wrap" for="profileSelect" title="Prompt persona &amp; reasoning structure">
+            <span class="micro-label">PROFILE</span>
+            <select id="profileSelect" class="ctrl-select"></select>
+          </label>
+          <button type="button" class="ctrl-btn sys-prompt-btn" id="sysPromptBtn" title="Inspect, edit, or wipe the base system prompt">
+            System Prompt <span id="sysPromptBadge" class="sys-badge">DEFAULT</span>
+          </button>
+          <button type="button" class="ctrl-btn" id="attachFileBtn" title="Attach local .md, .txt, .csv, .json, code, or log files (or drag &amp; drop onto composer)">
+            Attach File
+          </button>
+          <input type="file" id="fileAttachInput" multiple accept=".md,.txt,.csv,.json,.jsonl,.log,.py,.js,.ts,.html,.css,.yaml,.yml,.xml" hidden />
+          <label class="toggle" title="When unchecked, enables full chain-of-thought reasoning on thinking models (recommended for Critical Analyst)">
+            <input type="checkbox" id="noThinkToggle" />
             Fast (no_think)
           </label>
           <label class="toggle" title="Include live dispatch map positions, grid refs, and hazards in prompt">
-            <input type="checkbox" id="attachMapToggle" checked />
+            <input type="checkbox" id="attachMapToggle" />
             Attach Map
           </label>
           <label class="toggle" id="optionsWrap" style="display:none;">
@@ -175,14 +194,140 @@
               <option value="4">4</option>
             </select>
           </label>
-          <input type="text" id="contextInput" class="context-input" placeholder="Field constraints (shift limits, weather window, ambulance ETA, SOPs)..." />
+          <label class="toggle" id="parallelWrap" style="display:none;" title="Run Pass-2 option pre-mortems concurrently (ideal for Claude/Gemini CLI or multi-slot llama.cpp)">
+            <input type="checkbox" id="parallelToggle" />
+            Parallel Pass-2
+          </label>
+          <div class="context-wrap">
+            <input type="text" id="contextInput" class="context-input" placeholder="Optional constraints (leave blank for zero extra constraints)..." />
+            <button type="button" class="clear-ctx-btn" id="clearContextBtn" title="Clear constraints box">&times;</button>
+          </div>
         </div>
+        <div class="compare-bar" id="compareBar" style="display:none;">
+          <div class="compare-slot">
+            <span class="micro-label">SLOT A (TOPBAR MODEL)</span>
+            <select id="compareModeA" class="ctrl-select mini">
+              <option value="single_pass">1-Shot Baseline</option>
+              <option value="chat">Direct Chat</option>
+              <option value="two_pass" selected>Fast 2-Pass Tree</option>
+              <option value="three_pass">Deep 3-Pass Tree</option>
+            </select>
+          </div>
+          <span class="compare-vs">VS</span>
+          <div class="compare-slot">
+            <span class="micro-label">SLOT B</span>
+            <select id="compareProviderB" class="ctrl-select mini"></select>
+            <select id="compareModelB" class="ctrl-select mini"></select>
+            <select id="compareModeB" class="ctrl-select mini">
+              <option value="chat">Direct Chat</option>
+              <option value="single_pass" selected>1-Shot Baseline</option>
+              <option value="two_pass">Fast 2-Pass Tree</option>
+              <option value="three_pass">Deep 3-Pass Tree</option>
+            </select>
+          </div>
+        </div>
+        <div class="sys-drawer" id="sysPromptDrawer" style="display:none;">
+          <div class="sys-drawer-head">
+            <div>
+              <span class="micro-label">ACTIVE BASE SYSTEM PROMPT (EDITABLE)</span>
+              <span class="sys-drawer-desc" id="sysPromptDesc"></span>
+            </div>
+            <div class="sys-drawer-actions">
+              <span class="sys-char-count" id="sysCharCount">0 chars</span>
+              <button type="button" class="mini-btn" id="resetSysPromptBtn">Reset to Profile</button>
+              <button type="button" class="mini-btn danger" id="wipeSysPromptBtn" title="Send zero system prompt (100% raw model)">Wipe Blank (Raw)</button>
+            </div>
+          </div>
+          <textarea id="systemPromptInput" rows="3" placeholder="Empty = zero system prompt sent to the model (100% unconstrained raw input)..."></textarea>
+        </div>
+        <div class="attachment-bar" id="attachmentBar" style="display:none;"></div>
         <div class="input-row">
-          <textarea id="promptInput" placeholder="Enter dispatch scenario, routing question, or follow-up... (Enter to execute, Shift+Enter for newline)"></textarea>
+          <textarea id="promptInput" placeholder="Ask anything—critique a draft, drop files here, compare models side-by-side, or run a decision tree... (Enter to execute, Shift+Enter for newline)"></textarea>
           <button type="button" class="execute-btn" id="sendBtn">Execute</button>
         </div>
       </footer>
     </section>
+  </div>
+
+  <!-- GOLD TRAINING PAIR DISTILLATION MODAL -->
+  <div class="modal-backdrop" id="goldModal" style="display:none;">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">CURATE GOLD TRAINING PAIR &rarr; <code>dataset/train.jsonl</code></div>
+          <div class="modal-sub">Edit out weak lines or paste a sharp answer from your desktop model for 4-bit MLX QLoRA distillation (<code>finetune/finetune_mlx.py</code>).</div>
+        </div>
+        <button type="button" class="mini-btn" id="closeGoldModalBtn">Close</button>
+      </div>
+      <label class="modal-field">
+        <span class="micro-label">SYSTEM PROMPT (LEAVE BLANK FOR RAW / NO SYSTEM TURN)</span>
+        <textarea id="goldSystemInput" rows="2" placeholder="Optional system prompt..."></textarea>
+      </label>
+      <label class="modal-field">
+        <span class="micro-label">USER PROMPT &amp; CONTEXT</span>
+        <textarea id="goldUserInput" rows="4" placeholder="Paste the scenario, draft, or question..."></textarea>
+      </label>
+      <label class="modal-field">
+        <span class="micro-label">GOLD ASSISTANT RESPONSE (MARKDOWN)</span>
+        <textarea id="goldAssistantInput" rows="9" placeholder="Paste or refine the ideal high-signal response..."></textarea>
+      </label>
+      <div class="modal-foot">
+        <span class="modal-status" id="goldModalStatus"></span>
+        <button type="button" class="demo-btn primary" id="saveGoldPairBtn">Save Gold Pair to train.jsonl</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SESSIONS WORKSPACE MODAL -->
+  <div class="modal-backdrop" id="sessionsModal" style="display:none;">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">LOCAL WORKSPACE SESSIONS</div>
+          <div class="modal-sub">Save and reload threads, custom system prompts, constraints, and dropped map markers offline in <code>workspaces/sessions/</code>.</div>
+        </div>
+        <button type="button" class="mini-btn" id="closeSessionsModalBtn">Close</button>
+      </div>
+      <div class="session-save-row">
+        <input type="text" id="sessionTitleInput" class="context-input" placeholder="Session name (e.g., Launch Article Critique, Subsea I&amp;W Drill)..." />
+        <button type="button" class="demo-btn primary" id="saveSessionBtn">Save Current Session</button>
+      </div>
+      <div class="modal-status" id="sessionsModalStatus"></div>
+      <div class="session-list" id="sessionsList"></div>
+    </div>
+  </div>
+
+  <!-- SAVE CUSTOM MAP PRESET MODAL -->
+  <div class="modal-backdrop" id="presetModal" style="display:none;">
+    <div class="modal-card compact">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">SAVE CUSTOM SCENARIO PRESET</div>
+          <div class="modal-sub">Saves all current map units, checkpoints, hazards, and constraints to <code>workspaces/custom_missions.json</code>.</div>
+        </div>
+        <button type="button" class="mini-btn" id="closePresetModalBtn">Close</button>
+      </div>
+      <label class="modal-field">
+        <span class="micro-label">PRESET CODE</span>
+        <input type="text" id="presetCodeInput" class="context-input" value="CUSTOM // WORKSPACE" />
+      </label>
+      <label class="modal-field">
+        <span class="micro-label">SCENARIO TITLE</span>
+        <input type="text" id="presetTitleInput" class="context-input" placeholder="e.g., Harbor Cable Drill or Hospital Surge Triage" />
+      </label>
+      <label class="modal-field">
+        <span class="micro-label">SECTOR LABEL</span>
+        <input type="text" id="presetSectorInput" class="context-input" value="CUSTOM SECTOR // GRID A1-H6" />
+      </label>
+      <label class="modal-field">
+        <span class="micro-label">BRIEF DESCRIPTION</span>
+        <textarea id="presetBriefInput" rows="2" placeholder="1-2 sentence overview shown in the top banner..."></textarea>
+      </label>
+      <div class="modal-foot">
+        <span class="modal-status" id="presetModalStatus"></span>
+        <button type="button" class="demo-btn primary" id="confirmSavePresetBtn">Save Scenario Preset</button>
+      </div>
+    </div>
   </div>
 
   <script src="/static/app.js"></script>
